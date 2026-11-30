@@ -428,3 +428,157 @@ struct `Comparing runs` {
         #expect((errors["new"] as? [Any])?.isEmpty == true)
     }
 }
+
+struct `Critical path` {
+    private static func target(_ name: String) -> TargetIdentity {
+        TargetIdentity(name: name, projectName: "App")
+    }
+
+    /// A task of `target` from `start` to `end`, in seconds.
+    private static func task(_ target: String, from start: Double, to end: Double) -> BuildLogSection {
+        BuildLogSection(title: "Compiling \(target)", startTime: start, duration: end - start, targetName: target, projectName: "App")
+    }
+
+    private static func graph(_ dependencies: [String: [String]]) -> TargetGraph {
+        TargetGraph(dependencies: Dictionary(uniqueKeysWithValues: dependencies.map { name, dependencyNames in
+            (target(name), Set(dependencyNames.map(target)))
+        }))
+    }
+
+    @Test(arguments: [("Xcode-27.2", 1796011891.92), ("Xcode-26.6", 1796011896.897)])
+    func `the build log gives each task's project and the build's start, and a recorded build has a critical path`(
+        xcodeVersion: String,
+        startTime: Double
+    ) async throws {
+        let xcrun = try FakeXcodeBuild("cat '\(Fixtures.outputPath("log-build.json", recordedWith: xcodeVersion).string)'", named: "xcrun")
+        defer { xcrun.remove() }
+        let log = try await ResultBundleReader(xcrunPath: xcrun.executablePath).buildLog(at: "/tmp/run.xcresult")
+        let graph = try TargetGraph(contentsOf: Fixtures.outputPath("target-graph.txt", recordedWith: xcodeVersion))
+
+        let timing = BuildTiming(log: log, targetGraph: graph)
+
+        #expect(log.startTime == startTime)
+        let compile = try #require(log.subsections.first { $0.title == "Compiling Greeting.swift" })
+        #expect(compile.targetName == "MinimalLibrary")
+        #expect(compile.projectName == "MinimalPackage")
+        let criticalPath = try #require(timing.criticalPath)
+        #expect(criticalPath.targetCount == 1)
+        #expect(criticalPath.steps.map(\.target) == [TargetIdentity(name: "MinimalLibrary", projectName: "MinimalPackage")])
+    }
+
+    @Test func `the critical path follows the dependency that finished last, back from the target that finished last`() throws {
+        let log = BuildLog(duration: 20, subsections: [
+            Self.task("Core", from: 0, to: 10),
+            Self.task("Other", from: 0, to: 12),
+            Self.task("Feature", from: 1, to: 15),
+            Self.task("App", from: 2, to: 20),
+        ])
+        let graph = Self.graph(["App": ["Feature", "Other"], "Feature": ["Core"], "Other": [], "Core": []])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph).criticalPath)
+
+        #expect(criticalPath.steps.map(\.target.name) == ["Core", "Feature", "App"])
+        #expect(criticalPath.targetCount == 3)
+    }
+
+    @Test func `a dependency that did no work is looked through to the targets it depends on`() throws {
+        let log = BuildLog(duration: 20, subsections: [
+            Self.task("Core", from: 0, to: 10),
+            Self.task("App", from: 0, to: 20),
+        ])
+        let graph = Self.graph(["App": ["Umbrella"], "Umbrella": ["Core"], "Core": []])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph).criticalPath)
+
+        #expect(criticalPath.steps.map(\.target.name) == ["Core", "App"])
+    }
+
+    @Test func `a dependency that finished after the target isn't one it waited on`() throws {
+        let log = BuildLog(duration: 20, subsections: [
+            Self.task("Core", from: 0, to: 8),
+            Self.task("Feature", from: 0, to: 12),
+            Self.task("App", from: 0, to: 15),
+            Self.task("Signed", from: 0, to: 16),
+            Self.task("Top", from: 0, to: 19),
+        ])
+        let graph = Self.graph(["Top": ["App"], "App": ["Feature", "Signed"], "Feature": ["Core"], "Signed": [], "Core": []])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph).criticalPath)
+
+        #expect(criticalPath.steps.map(\.target.name) == ["Core", "Feature", "App", "Top"], "App finished before Signed did, so it waited on Feature")
+        #expect(criticalPath.steps.allSatisfy { $0.delaySeconds >= 0 })
+    }
+
+    @Test func `each step's delay is the time from the step before it finished, and the first step's from the first task`() throws {
+        let log = BuildLog(startTime: 90, duration: 20, subsections: [
+            Self.task("Core", from: 100, to: 104),
+            Self.task("App", from: 101, to: 109),
+        ])
+        let graph = Self.graph(["App": ["Core"], "Core": []])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph).criticalPath)
+
+        #expect(criticalPath.startSeconds == 10)
+        #expect(criticalPath.endSeconds == 19)
+        #expect(criticalPath.steps.map(\.delaySeconds) == [4, 5])
+        #expect(criticalPath.steps.map(\.endSeconds) == [14, 19])
+    }
+
+    @Test func `only the steps that held the build up longest are listed, in path order, and the rest are counted`() throws {
+        let log = BuildLog(duration: 10, subsections: [
+            Self.task("First", from: 0, to: 1),
+            Self.task("Second", from: 0, to: 6),
+            Self.task("Third", from: 0, to: 6.01),
+            Self.task("Fourth", from: 0, to: 9.01),
+        ])
+        let graph = Self.graph(["Fourth": ["Third"], "Third": ["Second"], "Second": ["First"], "First": []])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph, listedCount: 2).criticalPath)
+
+        #expect(criticalPath.steps.map(\.target.name) == ["Second", "Fourth"])
+        #expect(criticalPath.targetCount == 4)
+        #expect(criticalPath.omittedStepCount == 2)
+        #expect(abs(criticalPath.omittedSeconds - 1.01) < 1e-9)
+    }
+
+    @Test func `a step says how many targets of the build wait on it`() throws {
+        let log = BuildLog(duration: 10, subsections: [
+            Self.task("Core", from: 0, to: 4),
+            Self.task("Feature", from: 0, to: 6),
+            Self.task("Tests", from: 0, to: 5),
+            Self.task("App", from: 0, to: 9),
+        ])
+        let graph = Self.graph(["App": ["Feature"], "Feature": ["Core"], "Tests": ["Core"], "Core": [], "Unbuilt": ["Core"]])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph).criticalPath)
+
+        #expect(criticalPath.steps.map(\.dependentCount) == [3, 1, 0])
+    }
+
+    @Test func `targets missing from the graph take no part`() throws {
+        let log = BuildLog(duration: 10, subsections: [
+            Self.task("Core", from: 0, to: 4),
+            Self.task("App", from: 0, to: 6),
+            Self.task("Stray", from: 0, to: 9),
+        ])
+        let graph = Self.graph(["App": ["Core"], "Core": []])
+
+        let criticalPath = try #require(BuildTiming(log: log, targetGraph: graph).criticalPath)
+
+        #expect(criticalPath.steps.map(\.target.name) == ["Core", "App"])
+        #expect(BuildTiming(log: BuildLog(duration: 10, subsections: [Self.task("Stray", from: 0, to: 9)]), targetGraph: graph).criticalPath == nil)
+    }
+
+    @Test func `without a graph there is no critical path and the rest of the timing stands`() {
+        let log = BuildLog(duration: 10, subsections: [Self.task("Core", from: 0, to: 4), Self.task("App", from: 0, to: 6)])
+
+        let withGraph = BuildTiming(log: log, targetGraph: Self.graph(["App": ["Core"], "Core": []]))
+        let withoutGraph = BuildTiming(log: log)
+
+        #expect(withoutGraph.criticalPath == nil)
+        #expect(withGraph.criticalPath != nil)
+        var withGraphWithoutPath = withGraph
+        withGraphWithoutPath.criticalPath = nil
+        #expect(withGraphWithoutPath == withoutGraph)
+    }
+}

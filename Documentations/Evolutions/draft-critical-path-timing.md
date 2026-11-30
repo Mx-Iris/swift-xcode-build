@@ -180,7 +180,7 @@ extension BuildTiming {
         package var dependentCount: Int
     }
 
-    package init(log: BuildLog, targetGraph: TargetGraph?, listedCount: Int = BuildTiming.listedCount)
+    package init(log: BuildLog, targetGraph: TargetGraph? = nil, listedCount: Int = BuildTiming.listedCount)
 }
 ```
 
@@ -190,7 +190,7 @@ extension BuildTiming {
 
 1. 对构建日志的每个顶层任务，按它的 `(target, project)` 汇总出每个 target 的完成时间（任务开始加耗时的最大值）。没有 target 的任务不参加。
 2. 只看在图里、本次干过活的 target。取完成最晚的为终点（同时完成按名字排序取第一个）。
-3. 从终点往回：在当前 target 的直接依赖里，干过活的就是候选；没干活的，换成它自己的直接依赖再看（记录已看过的，防环）。候选里取完成最晚的，加进链里；没有候选就停。
+3. 从终点往回：在当前 target 的直接依赖里，干过活的就是候选；没干活的，换成它自己的直接依赖再看（记录已看过的，防环）。候选只留不晚于当前 target 完成的、且不在链上的；其中取完成最晚的，加进链里；没有候选就停。
 4. 链翻转成从头到尾。构建开始取根节点的 `startTime`（没有时用最早任务的开始）；`startSeconds` = 最早任务的开始 − 构建开始。每一步的 `delaySeconds` = 它的完成时间 − 前一步的完成时间，第一步减最早任务的开始；`endSeconds` 从构建开始算。`dependentCount` = `dependents(of:among: 干过活的 target)` 的个数。
 5. `delaySeconds` 不到 `listedMinimumSeconds`（0.05）的不列；其余按 `delaySeconds` 取最大的 `listedCount`（10）个，按链上的先后排；没列的个数与 `delaySeconds` 之和记进 `omittedStepCount`、`omittedSeconds`。
 6. 没有图、或没有任何干过活的 target 在图里时，`criticalPath` 为 `nil`。
@@ -268,10 +268,11 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
    - 行为：`a run's log names its build description directory`；`a log without one names none`
    - 行为：`dependents are found through targets in between`
 
-2. **算关键路径** —— 改动地图第 4–6 行
-   - 行为：`the build log gives each task's project and the build's start`（27.2 与 26.6 夹具）
+2. **算关键路径**（已完成）—— 改动地图第 4–6 行
+   - 行为：`the build log gives each task's project and the build's start, and a recorded build has a critical path`（27.2 与 26.6 夹具）
    - 行为：`the critical path follows the dependency that finished last, back from the target that finished last`
    - 行为：`a dependency that did no work is looked through to the targets it depends on`
+   - 行为：`a dependency that finished after the target isn't one it waited on`
    - 行为：`each step's delay is the time from the step before it finished, and the first step's from the first task`
    - 行为：`only the steps that held the build up longest are listed, in path order, and the rest are counted`
    - 行为：`a step says how many targets of the build wait on it`
@@ -301,3 +302,5 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
 | 2026-11-30 | Accepted | 用户批准，开始实现 |
 | 2026-11-30 | In Progress | 第 1 步完成：夹具取自当天真实构建测试留下的 DerivedData（`MinimalPackage`，27.2 与 26.6 各一份） |
 | 2026-11-30 | 丢掉「依赖自己」的边 | Xcode 26.6 里 package 的 product target 与 library target 同名同工程（都叫 `MinimalLibrary`），图里出现自己依赖自己；构建日志也分不出这两个，只能合成一个 target，自环丢掉 |
+| 2026-11-30 | 只看不晚于当前 target 完成的依赖 | 依赖方可能只等依赖的模块，依赖的收尾任务（签名之类）比它还晚结束；不加这条，往回找会走到晚于它完成的依赖，「多等了几秒」算成负数 |
+| 2026-11-30 | `targetGraph` 参数给默认值 `nil` | 原有不需要关键路径的调用点不用改 |
