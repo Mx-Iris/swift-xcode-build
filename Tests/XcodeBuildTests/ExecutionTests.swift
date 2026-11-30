@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import System
 import Testing
+import TestingSupport
 import XcodeBuild
 
 @Suite(.timeLimit(.minutes(1)))

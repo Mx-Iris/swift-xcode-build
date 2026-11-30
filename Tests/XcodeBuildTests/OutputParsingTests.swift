@@ -1,6 +1,7 @@
 import Foundation
 import System
 import Testing
+import TestingSupport
 import XcodeBuild
 
 /// What an Xcode version printed when its output was recorded, read off the recordings by hand.

@@ -1,13 +1,13 @@
 # Draft - 命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-11-30
 - **最后更新**: 2026-11-30
 - **所属愿景**: 无
 - **关联提案**: [0001 xcodebuild 的 Swift 封装：初始设计](0001-xcodebuild-wrapper-initial-design.md)（本提案只用它的公开 API，不改它）
 - **实现分支 / PR**: `feature/command-line-tool`（worktree `.worktrees/swift-xcode-build-CommandLineTool`）
-- **配套文档**: 待定 —— 落地时登记使用指南 `Guides/CommandLineTool.md` 的链接
+- **配套文档**: [使用指南](../Guides/CommandLineTool.md)
 - **网页版**: 同目录同名的 `.html`
 
 ## 摘要
@@ -57,10 +57,13 @@
   - `xcrun xcresulttool get build-results --path <bundle> --compact`：`BuildResults` 含 `status`、`errorCount`、`warningCount`、`analyzerWarningCount`，以及 `errors`、`warnings`、`analyzerWarnings` 三个 `Issue` 数组（`--schema` 输出）。
   - `xcrun xcresulttool get test-results summary --path <bundle> --compact`：含 `result`、`passedTests`、`failedTests`、`skippedTests`、`expectedFailures`、`totalTestCount`、`testFailures`、`devicesAndConfigurations`。用 FormMaster 的一份真实 UI 测试结果包验证过。
   - 只做 build 而不带 `-resultBundlePath` 时，DerivedData 的 `Logs/Build` 下不生成结果包（本机 agent 目录里一份都没有）；test 会写进 `Logs/Test`。所以 build 必须显式给 `-resultBundlePath`。
-  - **推测，待第 4 步验证**：`Issue.sourceURL` 是带 `#StartingLineNumber=…&StartingColumnNumber=…` 片段的 file URL，行列号可能从 0 开始；test 动作的结果包也能用 `get build-results` 读出它的构建错误；Xcode 26.6 的字段与 27.2 一致。
+  - **实测（2026-11-30，Xcode 27.2 与 26.6）**：`Issue.sourceURL` 是带 `#…&StartingColumnNumber=4&StartingLineNumber=2…` 片段的 file URL，行列号从 0 开始——编译器打印 `Broken.swift:3:5` 的同一个错误，结果包记成行 2、列 4；消息首字母大写（`Cannot find …`）。test 动作的结果包也能用 `get build-results` 读出构建部分。swift-testing 与 XCTest 混合的 target 里，`test-results summary` 计数正确（1 通过、2 失败），失败条目有 `testIdentifierString`（`failsOnPurpose()`、`LegacyTests/testFailsToo()`）但没有源码位置。两个版本的字段一致。
+  - **实测**：xcodebuild 在构建开始前就失败时（例如 scheme 名写错，退出 65），照样写结果包，但里面只有一条 `issueType` 为 `Uncategorized`、消息为 `xcodebuild encountered an error (65)` 的占位错误，真正的原因只在日志里。
 - **xcodebuild 查询也写 DerivedData**（记忆 `xcodebuild-derived-data-redirect`，2026-10-17 在 27.2 与 26.6 实测）：`-list`、`-showBuildSettings`、`-showdestinations` 会解析 package、写默认 DerivedData；`-derivedDataPath` 必须配 `-scheme`，没有 scheme 的 `-list` 改用 user default `-IDECustomDerivedDataLocation=<目录>` 隔离。
 - **build-slot 的拦截方式**（swift-build-slot `Sources/BuildSlot/Invocation/BuildInvocation.swift`、`Sources/BuildSlot/Shims/XcodebuildShim.swift`）：第一个词不带 `/` 又不是 `xcodebuild` / `swift` 的命令按「不支持」原地运行；带路径的按脚本放进槽位跑，只有经 `PATH` 找到的 `xcodebuild` 会被替身接管，并设 `BUILD_SLOT_DIRECTORY`、`BUILD_SLOT_WORKTREE` 环境变量。写死 `/usr/bin/xcodebuild` 的调用拦不住。
-- **模拟器的 generic destination 会多编一套架构（推测，待第 2 步验证）**：`generic/platform=iOS Simulator` 没有具体的设备，Debug 的 `ONLY_ACTIVE_ARCH=YES` 落不到某一种架构上，会把 `ARCHS` 里的架构都编一遍。因此模拟器的 build 也挑一台具体的模拟器。
+- **模拟器的 generic destination 会多编一套架构（实测，Xcode 27.2）**：同一个夹具 package，`generic/platform=iOS Simulator` 编了 13 个 arm64 与 13 个 x86_64 的编译任务，自动挑的具体模拟器只有 13 个 arm64。因此模拟器的 build 也挑一台具体的模拟器。
+- **Foundation 解析符号链接会去掉 `/private`（实测）**：`URL.resolvingSymlinksInPath()` 把 `/private/tmp/…`、`/private/var/…` 归一成 `/tmp/…`、`/var/…`。xcresulttool 写的是 `/private/tmp/…`，所以显示相对路径时两边都先归一再比较。
+- **Swift 6.2（Xcode 26.6）编译器崩溃（实测）**：对类型化 throws 写 `catch where error.code == …`，SIL 所有权检查报 `Found outside of lifetime use?!` 并崩溃；Xcode 27.2 的编译器正常。改成 `catch { guard … else { throw error } }` 即可。
 - **XcodeBuildMCP 的项目配置**：RuntimeViewer 提交了 `.xcodebuildmcp/config.yaml`（会话默认值：workspace `RuntimeViewer.xcworkspace`、scheme `RuntimeViewer macOS`、平台 macOS）。这是本机唯一一处（`find /Volumes/Repositories/Private -maxdepth 7 -name .xcodebuildmcp`）。
 - **前人做法**：XcodeBuildMCP 自己的 build / test 工具也是「跑 xcodebuild、汇总诊断」两步，并在 2.7.0 起给出带 schema 版本号的结构化结果（上游 2.7.0 的 Breaking 一节）。本提案沿用这个形状，但诊断来源改为结果包。
 
@@ -97,7 +100,7 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 - **产物目录**：`--derived-data-path` 原样交给 `-derivedDataPath`。不给就用 xcodebuild 的默认位置——工具不内置任何机器上的约定。agent 仍按全局规则显式传 agent 专属目录。
 - **结果包和日志**：每次 `build` / `test` 分配 `<DerivedData>/Logs/swift-xcode-build/<action>-<UTC 时间戳>.xcresult`，完整日志同名 `.log` 存在旁边。只保留最近 10 次的结果包与日志；没给 `--derived-data-path` 时放在 `$TMPDIR/swift-xcode-build/`。
 - **报告**：默认打印精简文本——状态行、错误（`文件:行:列: 消息 [target]`）、警告数（`--warnings` 才逐条列出）、测试计数和失败的测试、结果包与日志路径。`--output json` 打印同一份内容的 JSON（带 `schemaVersion`）。`--verbose` 把原始日志同时实时写到 stderr。
-- **读不到结果包时**（xcodebuild 用法错误、在构建开始前就失败等），报告改为打印日志的最后 30 行。
+- **没有别的能解释失败时**——xcodebuild 没写结果包（用法错误等），或结果包里只有 `xcodebuild encountered an error (N)` 这条占位错误（scheme 名写错等）——报告改为打印日志最后 30 行非空行。
 - **退出状态**：xcodebuild 正常退出时原样沿用它的退出状态；被信号终止时用 128 + 信号编号；工具自己的参数错误为 64；启动不了 xcodebuild 等工具内部失败为 70。结果包读不出来不改变退出状态，只在报告里加一行提示。
 - **限核**：`--jobs` 渲染成 `-jobs`，`--parallel-testing-workers` 渲染成 `-maximum-parallel-testing-workers`。`queued-build` 在受限机器上给 `build` / `test` 补这两个选项。`--` 之后的参数原样追加在最后，xcodebuild 对同一选项取最后一次，所以显式写的优先。
 - **`schemes`**：`ListCommand`。给了 `--derived-data-path` 时用 `-IDECustomDerivedDataLocation=` 隔离（`-list` 不能配 `-derivedDataPath`）。输出 scheme 列表；对工程另列 target 与 configuration。
@@ -137,14 +140,14 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 | `Sources/XcodeBuildCommandLine/ActionRequest.swift` · `ActionRequest`、`ActionKind` | 新增 | 一次 build / test 的全部输入，`makeBuildCommand(destination:resultBundlePath:)` 渲染成 `BuildCommand` | 参数渲染可单测 | 2 |
 | `Sources/XcodeBuildCommandLine/ExecutableLocator.swift` · `ExecutableLocator` | 新增 | 在 `PATH` 里找 `xcodebuild`，找不到用 `/usr/bin/xcodebuild` | 让构建槽位的替身日后拦得住 | 3 |
 | `Sources/XcodeBuildCommandLine/RunArtifactsLocation.swift` · `RunArtifactsLocation` | 新增 | 分配结果包与日志路径、清理到最近 10 次 | 结果包必须每次新建 | 3 |
-| `Sources/XcodeBuildCommandLine/ActionRunner.swift` · `ActionRunner`、`ActionOutcome` | 新增 | 跑 xcodebuild、日志写文件、`--verbose` 回显到 stderr、收集退出状态与耗时 | 执行 | 3 |
-| `Sources/XcodeBuildCommandLine/ResultBundleReader.swift` · `ResultBundleReader`、`BuildResults`、`TestSummary`、`Issue`、`TestFailure` | 新增 | 经 swift-subprocess 跑 `xcrun xcresulttool get build-results` / `get test-results summary` 并解码 | 结构化诊断来源 | 4 |
+| `Sources/XcodeBuildCommandLine/ActionRunner.swift` · `ActionRunner`、`ActionOutcome` | 新增 | `perform` 串起一次运行（选设备、分配产物、跑 xcodebuild、读结果包、决定是否附日志尾部）；`run` 跑 xcodebuild、日志写文件、回显到 `logEchoDestination`、收集退出状态与耗时 | 执行 | 3 |
+| `Sources/XcodeBuildCommandLine/ResultBundleReader.swift` · `ResultBundleReader`、`BuildResults`、`TestSummary`、`ResultIssue`、`TestFailure` | 新增 | 经 swift-subprocess 跑 `xcrun xcresulttool get build-results` / `get test-results summary` 并解码 | 结构化诊断来源 | 4 |
 | `Sources/XcodeBuildCommandLine/SourceLocation.swift` · `SourceLocation` | 新增 | 从 `sourceURL` 解析文件与行列；在当前目录之内时显示相对路径 | 报告里可点击、可定位 | 4 |
-| `Sources/XcodeBuildCommandLine/ActionReport.swift` · `ActionReport`、`ActionReportRenderer` | 新增 | 汇总 `ActionOutcome` 与结果包内容；渲染 text 与 json；读不到结果包时用日志尾部 | 报告 | 4 |
-| `Sources/XcodeBuildCommandLine/ProjectQueries.swift` · `SchemeListing`、`AppPathResolver` | 新增 | `-list` 的隔离与输出；`-showBuildSettings` 取 app 产物路径 | schemes / app-path | 5 |
-| `Tests/XcodeBuildTests/Support/FakeXcodeBuild.swift` → `Tests/TestingSupport/FakeXcodeBuild.swift` | 移动 | 变成共享的 `TestingSupport` target | 新旧测试共用假 xcodebuild | 1 |
+| `Sources/XcodeBuildCommandLine/ActionReport.swift` · `ActionReport`、`ReportedIssue`、`TestCounts`、`ActionReportRenderer` | 新增 | 汇总 `ActionOutcome` 与结果包内容；渲染 text 与 json；读不到结果包时用日志尾部 | 报告 | 4 |
+| `Sources/XcodeBuildCommandLine/ProjectQueries.swift` · `SchemeListing`、`AppPathResolver`、`ApplicationProduct`、`AppPathError` | 新增 | `-list` 的隔离与输出；`-showBuildSettings` 取 app 产物路径 | schemes / app-path | 5 |
+| `Tests/XcodeBuildTests/Support/*.swift` → `Tests/TestingSupport/` | 移动 | `FakeXcodeBuild`（多一个 `named:` 参数，用来假扮 xcrun）、`Fixtures`、`RealXcodeBuild` 与录制用的命令类型，改为 `package` 访问级别；`XcodeBuildTests` 各文件加 `import TestingSupport` | 新旧测试共用替身与夹具 | 1 |
 | `Tests/XcodeBuildCommandLineTests/*.swift` | 新增 | 参数渲染、选设备、结果包位置与清理、退出状态、结果包解码与报告渲染、schemes、app-path | 逐步的行为清单 | 2–5 |
-| `Tests/XcodeBuildCommandLineTests/Fixtures/*.json` | 新增 | Xcode 27.2 与 26.6 录的 `build-results`、`test-results summary`、`-showdestinations`、`-showBuildSettings` 输出 | 解码测试不依赖真实构建 | 2、4、5 |
+| `Tests/Fixtures/Outputs/Xcode-{27.2,26.6}/build-results-*.json`、`test-results-summary-failures.json` | 新增 | 两个版本录的 `build-results`（编译错误、test 动作；27.2 另有占位错误）与 `test-results summary`；`-showdestinations`、`-list` 沿用已有夹具 | 解码测试不依赖真实构建 | 4 |
 | `Tests/SwiftXcodeBuildCommandTests/*.swift` | 新增 | 子命令解析与校验报错 | 命令行就是契约 | 1、2 |
 | `Tests/XcodeBuildCommandLineTests/RealBuildTests.swift` | 新增 | `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 时对一个最小工程真跑 build / test，核对报告与退出状态 | 端到端验证 | 6 |
 | `Install swift-xcode-build.command` | 新增 | 仿 build-slot：经 `queued-build` 做 release 构建，链接到 `~/.local/bin/swift-xcode-build`，支持 `--non-interactive` | 三台机器安装 | 6 |
@@ -308,8 +311,9 @@ public struct RunArtifacts: Sendable, Hashable {
 ```swift
 public struct ActionRunner: Sendable {
     public var tool: XcodeBuildTool                    // executablePath from ExecutableLocator
-    public var echoesLog: Bool                         // --verbose
-    public func run(_ command: BuildCommand, artifacts: RunArtifacts) async throws -> ActionOutcome
+    public var logEchoDestination: FileDescriptor?     // .standardError for --verbose
+    public func perform(_ request: ActionRequest) async throws -> ActionReport   // destination → artifacts → xcodebuild → result bundle
+    public func run(_ command: BuildCommand, logPath: FilePath) async throws -> ActionOutcome
 }
 
 public struct ActionOutcome: Sendable, Hashable {
@@ -329,21 +333,20 @@ struct ResultBundleReader: Sendable {
     func testSummary(at bundle: FilePath) async throws -> TestSummary
 }
 
-struct Issue: Decodable, Sendable, Hashable {
-    var issueType: String
+struct ResultIssue: Decodable, Sendable, Hashable {
+    var issueType: String?
     var message: String
     var targetName: String?
     var sourceURL: String?
-    var className: String?
 }
 
 struct BuildResults: Decodable, Sendable, Hashable {
     var status: String?
     var errorCount: Int
     var warningCount: Int
-    var errors: [Issue]
-    var warnings: [Issue]
-    var analyzerWarnings: [Issue]
+    var errors: [ResultIssue]
+    var warnings: [ResultIssue]
+    var analyzerWarnings: [ResultIssue]
 }
 
 struct TestFailure: Decodable, Sendable, Hashable {
@@ -436,13 +439,13 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 0. **提案入库** —— 改动地图里的两个 README 行（登记 `draft`）
    - 行为：无代码变化。
 
-1. **骨架** —— `Package.swift`、`SwiftXcodeBuild`、`CommonOptions`（结构）、`TestingSupport` 的移动、`SwiftXcodeBuildCommandTests`
+1. **骨架**（已完成）—— `Package.swift`、`SwiftXcodeBuild`、`CommonOptions`（结构）、`TestingSupport` 的移动、`SwiftXcodeBuildCommandTests`
    - 行为：`rootCommandListsFourSubcommands`
    - 行为：`versionOptionPrintsPackageVersion`
    - 行为：`workspaceAndProjectTogetherIsAUsageError`
    - 行为：`existingXcodeBuildTestsStillPassWithSharedFake`
 
-2. **请求与选设备** —— `Platform`、`DestinationRequest`、`DestinationResolver`、`ActionRequest`、`CommonOptions`（校验）、`ActionSubcommands`（解析部分）、showdestinations fixture
+2. **请求与选设备**（已完成）—— `Platform`、`DestinationRequest`、`DestinationResolver`、`ActionRequest`、`CommonOptions`（校验）、`ActionSubcommands`（解析部分）、showdestinations fixture
    - 行为：`macOSPlatformRendersPlatformMacOSDestination`
    - 行为：`architectureOptionAddsArchKey`
    - 行为：`macCatalystPlatformRendersMacCatalystVariant`
@@ -458,7 +461,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`testFilteringOptionsRenderOnlyAndSkipTesting`
    - 行为：`genericSimulatorDestinationBuildsEveryArchitecture`（实测验证上文推测，记入调研；不是回归测试）
 
-3. **执行、产物与退出状态** —— `ExecutableLocator`、`RunArtifactsLocation`、`ActionRunner`、`ActionSubcommands`（执行部分）
+3. **执行、产物与退出状态**（已完成）—— `ExecutableLocator`、`RunArtifactsLocation`、`ActionRunner`、`ActionSubcommands`（执行部分）
    - 行为：`xcodebuildIsFoundOnPathBeforeUsrBin`
    - 行为：`missingXcodebuildOnPathFallsBackToUsrBin`
    - 行为：`artifactsLiveUnderDerivedDataLogs`
@@ -472,7 +475,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`signalTerminationMapsTo128PlusSignal`
    - 行为：`failingXcodebuildIsNotReportedAsToolFailure`
 
-4. **读结果包与报告** —— `ResultBundleReader` 与模型、`SourceLocation`、`ActionReport`、`ActionReportRenderer`、27.2 与 26.6 的结果包 fixture
+4. **读结果包与报告**（已完成）—— `ResultBundleReader` 与模型、`SourceLocation`、`ActionReport`、`ActionReportRenderer`、27.2 与 26.6 的结果包 fixture
    - 行为：`buildResultsDecodeFromXcode27Fixture`
    - 行为：`buildResultsDecodeFromXcode26Fixture`
    - 行为：`testSummaryDecodesFailuresAndCounts`
@@ -486,7 +489,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`unreadableResultBundleKeepsExitStatusAndAddsNotice`
    - 行为：`jsonReportCarriesSchemaVersionAndAllFields`
 
-5. **schemes 与 app-path** —— `SchemeListing`、`AppPathResolver`、`QuerySubcommands`、showBuildSettings fixture
+5. **schemes 与 app-path**（已完成）—— `SchemeListing`、`AppPathResolver`、`QuerySubcommands`、showBuildSettings fixture
    - 行为：`schemesListsWorkspaceSchemes`
    - 行为：`schemesListsProjectTargetsAndConfigurations`
    - 行为：`schemesIsolatesDerivedDataWithUserDefault`
@@ -494,11 +497,11 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`appPathListsEveryApplicationTarget`
    - 行为：`appPathWithoutApplicationTargetFails`
 
-6. **端到端、安装与文档** —— `RealBuildTests`、`Install swift-xcode-build.command`、`README.md`、`Guides/CommandLineTool.md`、`Glossary.md`、两个 README
+6. **端到端、安装与文档**（已完成）—— `RealBuildTests`、`Install swift-xcode-build.command`、`README.md`、`Guides/CommandLineTool.md`、`Glossary.md`、两个 README
    - 行为：`realMacOSBuildFailureReportsCompilerError`（`SWIFT_XCODE_BUILD_TESTS_BUILD=1`）
    - 行为：`realMacOSTestFailureReportsFailedTestAndExit65`
    - 行为：`realSimulatorBuildSucceedsWithAutomaticSimulator`
-   - 行为：`installCommandLinksExecutableIntoLocalBin`
+   - 行为：`installCommandLinksExecutableIntoLocalBin`（安装脚本已写好，按「自己写的脚本先给用户看」的规则未运行，留到第 7 步与用户确认后再跑）
    - 全部测试在 Xcode 27.2 与 26.6 下各跑一遍（26.6 设 `DEVELOPER_DIR`，scratch 目录另开）。
 
 7. **切换 agent 工具链（仓库外）** —— 改动地图里所有 iCloud 与三台机器的行；改全局指令前先读 `maintain-agent-config` skill
@@ -526,3 +529,9 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 第一版不做装到模拟器并启动 | 对话记录里 `build-and-run` 只用过 8 次，用户同意推迟 |
 | 2026-11-30 | XcodeBuildMCP 保持 2.7.0、不升级 | 新工具落地后一次切换并卸载，配套只改一次；用户同意 |
 | 2026-11-30 | Accepted | 用户批准，开始实现；第 7 步（仓库外的工具链切换）动手前再与用户确认一次 |
+| 2026-11-30 | In Progress | 第 1–6 步一次写完、作为一个提交落在功能分支上：各步的代码互相依赖，拆开的中间提交编译不过；行为清单的测试按仓库既有风格用句子式的原始标识符命名 |
+| 2026-11-30 | 结果包的错误类型改名为 `ResultIssue` | 叫 `Issue` 会与测试里 `import Testing` 的 `Issue` 冲突 |
+| 2026-11-30 | 日志回显改为可注入的 `logEchoDestination` | 提案写的是布尔开关 `echoesLog`；改成文件描述符后测试能核对回显内容，命令行仍是 `--verbose` |
+| 2026-11-30 | 只有占位错误时也附日志尾部 | 实测 scheme 名写错时结果包只有 `xcodebuild encountered an error (65)`，真正原因只在日志里；日志尾部跳过空行 |
+| 2026-11-30 | 不用 `catch where` | Swift 6.2（Xcode 26.6）对类型化 throws 的 `catch where` 编译崩溃，改写后两个版本都能编 |
+| 2026-11-30 | 实现完成，待用户看过后收尾 | Xcode 27.2 与 26.6 下全部测试通过（含 `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 的真实构建）；第 7 步（仓库外的工具链切换）等用户确认 |

@@ -1,6 +1,7 @@
 import Foundation
 import System
 import Testing
+import TestingSupport
 import XcodeBuild
 
 /// Checks the library against what the installed xcodebuild says it accepts,

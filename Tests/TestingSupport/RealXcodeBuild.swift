@@ -1,6 +1,6 @@
 import Foundation
-import System
-import XcodeBuild
+package import System
+package import XcodeBuild
 
 /// Settings for the tests that run the real xcodebuild.
 ///
@@ -12,19 +12,19 @@ import XcodeBuild
 ///   take longer.
 ///
 /// The tests run `/usr/bin/xcodebuild`, so `DEVELOPER_DIR` selects the Xcode they test against.
-enum RealXcodeBuild {
-    static let environment = ProcessInfo.processInfo.environment
+package enum RealXcodeBuild {
+    package static let environment = ProcessInfo.processInfo.environment
 
-    static var isEnabled: Bool {
+    package static var isEnabled: Bool {
         environment["SWIFT_XCODE_BUILD_TESTS_SKIP_REAL"] != "1"
             && FileManager.default.isExecutableFile(atPath: "/usr/bin/xcodebuild")
     }
 
-    static var buildsAreEnabled: Bool {
+    package static var buildsAreEnabled: Bool {
         isEnabled && environment["SWIFT_XCODE_BUILD_TESTS_BUILD"] == "1"
     }
 
-    static let derivedData: FilePath = {
+    package static let derivedData: FilePath = {
         if let path = environment["SWIFT_XCODE_BUILD_TESTS_DERIVED_DATA"], !path.isEmpty {
             return FilePath(path)
         }
@@ -33,9 +33,9 @@ enum RealXcodeBuild {
     }()
 
     /// A tool that runs the real xcodebuild in a directory.
-    static func tool(in workingDirectory: FilePath? = nil) -> XcodeBuildTool {
+    package static func tool(in workingDirectory: FilePath? = nil) -> XcodeBuildTool {
         XcodeBuildTool(workingDirectory: workingDirectory)
     }
 
-    static let minimalProjectFile = Fixtures.minimalProject.appending("MinimalProject.xcodeproj")
+    package static let minimalProjectFile = Fixtures.minimalProject.appending("MinimalProject.xcodeproj")
 }

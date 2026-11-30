@@ -50,3 +50,18 @@ xcodebuild 命令行上 `-NAME=value` 形式的参数，为这一次 xcodebuild 
 任务取消后，执行器每发一个信号要等多久才发下一个：`SIGINT` 之后等 `interrupt`（默认 10 秒）再发 `SIGTERM`，之后等 `terminate`（默认 5 秒）再发 `SIGKILL`。类型是 `CancellationGracePeriods`。
 
 - **主要出现在**：`Sources/XcodeBuild/Execution/XcodeBuildTool.swift`、`Invocation.swift`
+
+### 结果包
+
+xcodebuild 用 `-resultBundlePath` 写出的 `.xcresult` 目录，装着一次构建或测试的错误、警告、测试结果和日志，由 `xcrun xcresulttool` 按带版本的 JSON schema 读出。命令行工具每次 `build` / `test` 都新建一个，报告里的错误、警告和失败的测试都从它读，不解析日志文本。
+
+- **主要出现在**：`Sources/XcodeBuildCommandLine/ResultBundleReader.swift`、`Sources/XcodeBuildCommandLine/ActionRunner.swift`
+- **不要混淆**：xcodebuild 失败时自己往 `$TMPDIR` 写的 `ResultBundle_<日期>.xcresult`；那份只有一条占位错误。
+- **延伸阅读**：[命令行工具使用指南](Guides/CommandLineTool.md)
+
+### 运行产物目录
+
+命令行工具存放结果包和完整日志的目录：`<产物目录>/Logs/swift-xcode-build`，没给 `--derived-data-path` 时是 `$TMPDIR/swift-xcode-build`。每次运行的两个文件以动作加 UTC 时间命名（`test-20261130T021500Z.xcresult` 与 `.log`），目录只留最近 10 次。
+
+- **主要出现在**：`Sources/XcodeBuildCommandLine/RunArtifactsLocation.swift`
+- **延伸阅读**：[命令行工具使用指南](Guides/CommandLineTool.md)

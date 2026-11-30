@@ -159,6 +159,33 @@ When the task running a command is cancelled, the tool sends `SIGINT`, which mak
 
 Paths are `FilePath` values from the System framework. To write them as string literals in a module that enables the `MemberImportVisibility` upcoming feature, add `import System`.
 
+## Command-line tool
+
+The package also builds `swift-xcode-build`, a command that builds and tests a scheme and reports what went wrong in a few lines. It reads the errors, warnings, and failed tests from a fresh result bundle rather than from the log, and exits with xcodebuild's exit status.
+
+```bash
+swift-xcode-build build --workspace App.xcworkspace --scheme App --derived-data-path build/DerivedData
+swift-xcode-build test --scheme App --platform ios-simulator --derived-data-path build/DerivedData
+swift-xcode-build schemes
+swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-path build/DerivedData
+```
+
+```text
+** TEST FAILED ** exit 65 · 1m12s · App · iPhone 17 Pro (iOS 27.2), chosen automatically
+error: Sources/LoginView.swift:42:17: Cannot find 'session' in scope [App]
+tests: 120 passed, 2 failed, 3 skipped
+failed: AppTests/LoginTests/testInvalidPassword(): XCTAssertEqual failed: ("401") is not equal to ("403")
+result: build/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.xcresult
+log: build/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
+```
+
+- `--platform` is `macos` (the default), `mac-catalyst`, or one of `ios`, `tvos`, `watchos`, `visionos`, each also as a `-simulator` platform. Without `--simulator`, the simulator with the newest OS is chosen, iPhones first.
+- Each run keeps its result bundle and its whole log under `<derived data>/Logs/swift-xcode-build`, the newest 10 runs.
+- `--output json` prints the same report as JSON; `--warnings` lists every warning; `--verbose` also writes the log to standard error.
+- Arguments after `--` go to xcodebuild last and unchanged.
+
+Install it with `swift build -c release --product swift-xcode-build` and put `.build/release/swift-xcode-build` on your `PATH`, or double-click `Install swift-xcode-build.command`, which links it into `~/.local/bin`.
+
 ## Testing
 
 ```bash
@@ -170,7 +197,7 @@ The tests include read-only queries against the real `/usr/bin/xcodebuild`, so `
 | Variable | Effect |
 |---|---|
 | `SWIFT_XCODE_BUILD_TESTS_SKIP_REAL=1` | Skips every test that runs the real xcodebuild. |
-| `SWIFT_XCODE_BUILD_TESTS_BUILD=1` | Also runs the tests that build the fixture project. |
+| `SWIFT_XCODE_BUILD_TESTS_BUILD=1` | Also runs the tests that build the fixture project and package, including the command-line tool's real builds and tests. |
 | `SWIFT_XCODE_BUILD_TESTS_DERIVED_DATA` | The directory for the tests' derived data. Without it, a directory in the temporary directory is used, never Xcode's own derived data. |
 
 ## License

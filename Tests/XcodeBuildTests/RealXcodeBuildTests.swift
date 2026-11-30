@@ -1,6 +1,7 @@
 import Foundation
 import System
 import Testing
+import TestingSupport
 import XcodeBuild
 
 /// Read-only queries against the real xcodebuild and the fixture project and package.
