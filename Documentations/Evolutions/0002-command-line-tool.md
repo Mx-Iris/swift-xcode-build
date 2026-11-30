@@ -1,18 +1,18 @@
-# Draft - 命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口
+# 0002 - 命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-11-30
 - **最后更新**: 2026-11-30
 - **所属愿景**: 无
 - **关联提案**: [0001 xcodebuild 的 Swift 封装：初始设计](0001-xcodebuild-wrapper-initial-design.md)（本提案只用它的公开 API，不改它）
-- **实现分支 / PR**: `feature/command-line-tool`（worktree `.worktrees/swift-xcode-build-CommandLineTool`）
-- **配套文档**: [使用指南](../Guides/CommandLineTool.md)
+- **实现分支 / PR**: `feature/command-line-tool`（已合进 `main` 并删除）
+- **配套文档**: [使用指南](../Guides/CommandLineTool.md)、[实现说明](../Internal/CommandLineToolImplementation.md)
 - **网页版**: 同目录同名的 `.html`
 
 ## 摘要
 
-在本包里新增一个可执行 product `swift-xcode-build`，用 `XcodeBuild` 模块驱动 xcodebuild，替代 agent 目前当作第一级构建工具的 XcodeBuildMCP CLI。第一版只做实际用得到的四个子命令：`build`、`test`、`schemes`、`app-path`。一个 `--platform` 选项覆盖 macOS、Mac Catalyst、各平台真机与模拟器；模拟器没点名时自动挑一台。每次 `build` / `test` 都把结果包（`.xcresult`）和完整日志存到 DerivedData 下，再用 Xcode 自带的 `xcresulttool` 读出错误、警告和失败的测试，打印一份精简报告（可选 JSON），并以 xcodebuild 自己的退出状态退出。产物目录、构建队列这些机器上的约定不写进工具：目录由调用方用参数给，排队与限核仍由 `queued-build` 负责。落地后同步改 `queued-build` 与它的 hook、全局 agent 指令和 `xcode-build-and-test` skill，三台机器装上新工具、卸掉 XcodeBuildMCP。
+在本包里新增一个可执行 product `swift-xcode-build`，用 `XcodeBuild` 模块驱动 xcodebuild，替代 agent 目前当作第一级构建工具的 XcodeBuildMCP CLI。第一版只做实际用得到的四个子命令：`build`、`test`、`schemes`、`app-path`；第二批追加了耗时分析 `--timing`、回看某次运行的 `report` 和对比两次运行的 `compare`。一个 `--platform` 选项覆盖 macOS、Mac Catalyst、各平台真机与模拟器；模拟器没点名时自动挑一台。每次 `build` / `test` 都把结果包（`.xcresult`）和完整日志存到 DerivedData 下，再用 Xcode 自带的 `xcresulttool` 读出错误、警告和失败的测试，打印一份精简报告（可选 JSON），并以 xcodebuild 自己的退出状态退出。产物目录、构建队列这些机器上的约定不写进工具：目录由调用方用参数给，排队与限核仍由 `queued-build` 负责。落地后同步改 `queued-build` 与它的 hook、全局 agent 指令和 `xcode-build-and-test` skill，三台机器装上新工具、卸掉 XcodeBuildMCP。
 
 ## 动机
 
@@ -100,7 +100,7 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 - **产物目录**：`--derived-data-path` 原样交给 `-derivedDataPath`。不给就用 xcodebuild 的默认位置——工具不内置任何机器上的约定。agent 仍按全局规则显式传 agent 专属目录。
 - **结果包和日志**：每次 `build` / `test` 分配 `<DerivedData>/Logs/swift-xcode-build/<action>-<UTC 时间戳>.xcresult`，完整日志同名 `.log` 存在旁边。只保留最近 10 次的结果包与日志；没给 `--derived-data-path` 时放在 `$TMPDIR/swift-xcode-build/`。
 - **报告**：默认打印精简文本——状态行、错误（`文件:行:列: 消息 [target]`）、警告数（`--warnings` 才逐条列出）、测试计数和失败的测试、结果包与日志路径。`--output json` 打印同一份内容的 JSON（带 `schemaVersion`）。`--verbose` 把原始日志同时实时写到 stderr。
-- **没有别的能解释失败时**——xcodebuild 没写结果包（用法错误等），或结果包里只有 `xcodebuild encountered an error (N)` 这条占位错误（scheme 名写错等）——报告改为打印日志最后 30 行非空行。
+- **没有别的能解释失败时**——xcodebuild 没写结果包（用法错误等），或结果包里只有 `xcodebuild encountered an error (N)` 这条占位错误（scheme 名写错等）——报告列出日志里含 `error:` 的行（最多 20 行），一行都没有时退回日志最后 30 行非空行。
 - **跳过插件与宏的校验**：`build` / `test` 总是带 `-skipPackagePluginValidation` 与 `-skipMacroValidation`（2026-11-30 实测后加上，见决策日志）。
 - **退出状态**：xcodebuild 正常退出时原样沿用它的退出状态；被信号终止时用 128 + 信号编号；工具自己的参数错误为 64；启动不了 xcodebuild 等工具内部失败为 70。结果包读不出来不改变退出状态，只在报告里加一行提示。
 - **限核**：`--jobs` 渲染成 `-jobs`，`--parallel-testing-workers` 渲染成 `-maximum-parallel-testing-workers`。`queued-build` 在受限机器上给 `build` / `test` 补这两个选项。`--` 之后的参数原样追加在最后，xcodebuild 对同一选项取最后一次，所以显式写的优先。
@@ -121,7 +121,7 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 - **`--timing`**（`build`、`test`、`report`、`compare` 都接受）：报告末尾加耗时一节——构建耗时（日志根节点的 `duration`）、任务耗时总和、并行度（两者之比）、按任务耗时总和排序的前 10 个 target（附任务数与首尾跨度）、前 10 个最慢的任务（附所属 target）。只统计日志的顶层任务，批量编译下面的逐文件子节点不重复计。读不到日志时加一行 `note:`，不改退出状态。
 - **每次运行把完整报告存下来**：`<运行名>.json`，与 `.xcresult`、`.log` 放在一起，内容就是 `--output json` 的报告（警告总是全量，算过耗时就带上），随同一次运行一起清理。JSON 多一个字段 `signal`（被信号终止时的信号编号，否则 `null`），读回来能还原 `INTERRUPTED`。
 - **`report [<运行>]`**：不重新构建，重新打印某次运行的报告，可加 `--warnings`、`--timing`、`--output json`。`<运行>` 是 `latest`（默认）、`latest~N`（往前第 N 次）、运行名（`test-20261130T021500Z`），或该次运行任一文件的路径；运行目录照 `build` 的规则由 `--derived-data-path` 定。存下的报告没有耗时而要 `--timing` 时，现读结果包。成功打印就退出 0。
-- **`compare [<较早> [<较新>]]`**：默认 `latest~1` 对 `latest`。列出状态与耗时的变化、修好的与新出现的错误、新增与消失的警告（按消息加文件判断同一条，行号会变所以不算）、新失败与恢复通过的测试；加 `--timing` 时另列前 10 个 target 的任务耗时变化。文本与 JSON 两种形式。
+- **`compare [<较早> [<较新>]]`**：较新的默认 `latest`；不给较早的那次时，取较新那次之前同动作、同 scheme 的最近一次（不是简单的 `latest~1`，免得拿 build 去比 test），找不到就报错退出 1。列出状态与耗时的变化、修好的与新出现的错误、新增与消失的警告（按消息加文件判断同一条，行号会变所以不算）、新失败与恢复通过的测试；加 `--timing` 时另列前 10 个 target 的任务耗时变化。文本与 JSON 两种形式。
 
 ### 非目标
 
@@ -141,7 +141,7 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 | 文件 / 类型 | 动作 | 改什么 | 为什么 | 步骤 |
 |---|---|---|---|---|
 | `Package.swift` | 修改 | 加 executable product `swift-xcode-build`；加 `XcodeBuildCommandLine`、`SwiftXcodeBuildCommand`、`TestingSupport` 三个 target 和两个测试 target；加 swift-argument-parser 依赖 | 命令行入口与测试 | 1 |
-| `Sources/SwiftXcodeBuildCommand/SwiftXcodeBuild.swift` · `SwiftXcodeBuild` | 新增 | `@main` 根命令，挂四个子命令，`--version` | 入口 | 1 |
+| `Sources/SwiftXcodeBuildCommand/SwiftXcodeBuild.swift` · `SwiftXcodeBuild` | 新增 | `@main` 根命令，挂六个子命令（第 8 步加了 `report`、`compare`），`--version` | 入口 | 1、8 |
 | `Sources/SwiftXcodeBuildCommand/CommonOptions.swift` · `ContainerOptions`、`DestinationOptions`、`ReportOptions` | 新增 | 子命令共用的 `ParsableArguments` 选项组与校验（`--workspace` 与 `--project` 互斥等） | 四个子命令共用 | 1、2 |
 | `Sources/SwiftXcodeBuildCommand/ActionSubcommands.swift` · `BuildSubcommand`、`TestSubcommand` | 新增 | 选项 → `ActionRequest`，交给 `ActionRunner`，按结果退出 | build / test | 2、3 |
 | `Sources/SwiftXcodeBuildCommand/QuerySubcommands.swift` · `SchemesSubcommand`、`AppPathSubcommand` | 新增 | 选项 → 查询，打印结果 | schemes / app-path | 5 |
@@ -150,14 +150,15 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 | `Sources/XcodeBuildCommandLine/ActionRequest.swift` · `ActionRequest`、`ActionKind` | 新增 | 一次 build / test 的全部输入，`makeBuildCommand(destination:resultBundlePath:)` 渲染成 `BuildCommand` | 参数渲染可单测 | 2 |
 | `Sources/XcodeBuildCommandLine/ExecutableLocator.swift` · `ExecutableLocator` | 新增 | 在 `PATH` 里找 `xcodebuild`，找不到用 `/usr/bin/xcodebuild` | 让构建槽位的替身日后拦得住 | 3 |
 | `Sources/XcodeBuildCommandLine/RunArtifactsLocation.swift` · `RunArtifactsLocation` | 新增 | 分配结果包与日志路径、清理到最近 10 次 | 结果包必须每次新建 | 3 |
-| `Sources/XcodeBuildCommandLine/ActionRunner.swift` · `ActionRunner`、`ActionOutcome` | 新增 | `perform` 串起一次运行（选设备、分配产物、跑 xcodebuild、读结果包、决定是否附日志尾部）；`run` 跑 xcodebuild、日志写文件、回显到 `logEchoDestination`、收集退出状态与耗时 | 执行 | 3 |
-| `Sources/XcodeBuildCommandLine/ResultBundleReader.swift` · `ResultBundleReader`、`BuildResults`、`TestSummary`、`ResultIssue`、`TestFailure` | 新增 | 经 swift-subprocess 跑 `xcrun xcresulttool get build-results` / `get test-results summary` 并解码 | 结构化诊断来源 | 4 |
+| `Sources/XcodeBuildCommandLine/ActionRunner.swift` · `ActionRunner`、`ActionOutcome` | 新增 | `perform` 串起一次运行（选设备、开跑时往 stderr 报一行目标设备与日志路径、分配产物、跑 xcodebuild、读结果包、决定是否附日志摘录）；`run` 跑 xcodebuild、日志写文件、回显到 `logEchoDestination`、收集退出状态与耗时 | 执行 | 3 |
+| `Sources/XcodeBuildCommandLine/ResultBundleReader.swift` · `ResultBundleReader`、`BuildResults`、`TestSummary`、`ResultIssue`、`TestFailure` | 新增 | 经 swift-subprocess 跑 `xcrun xcresulttool get build-results` / `get test-results summary` 并解码；有失败的测试时再读 `get test-results tests` 的测试树（`TestTree`、`TestNode`）给失败补上文件与行号 | 结构化诊断来源 | 4 |
 | `Sources/XcodeBuildCommandLine/SourceLocation.swift` · `SourceLocation` | 新增 | 从 `sourceURL` 解析文件与行列；在当前目录之内时显示相对路径 | 报告里可点击、可定位 | 4 |
-| `Sources/XcodeBuildCommandLine/ActionReport.swift` · `ActionReport`、`ReportedIssue`、`TestCounts`、`ActionReportRenderer` | 新增 | 汇总 `ActionOutcome` 与结果包内容；渲染 text 与 json；读不到结果包时用日志尾部 | 报告 | 4 |
+| `Sources/XcodeBuildCommandLine/ActionReport.swift` · `ActionReport`、`ReportedIssue`、`TestCounts`、`ActionReportRenderer` | 新增 | 汇总 `ActionOutcome` 与结果包内容；去掉重复与无用的条目（`withoutNoise`）；渲染 text 与 json；没有别的能解释失败时附日志摘录（`LogExcerpt`：日志里的 `error:` 行，没有就是最后几行） | 报告 | 4 |
 | `Sources/XcodeBuildCommandLine/ProjectQueries.swift` · `SchemeListing`、`AppPathResolver`、`ApplicationProduct`、`AppPathError` | 新增 | `-list` 的隔离与输出；`-showBuildSettings` 取 app 产物路径 | schemes / app-path | 5 |
+| `Sources/XcodeBuildCommandLine/FailureMessage.swift` | 新增 | 查询失败时只印 xcodebuild 自己的 `error:` 行，没有就印错误描述 | schemes / app-path 出错时一眼看到原因 | 5（实测后） |
 | `Tests/XcodeBuildTests/Support/*.swift` → `Tests/TestingSupport/` | 移动 | `FakeXcodeBuild`（多一个 `named:` 参数，用来假扮 xcrun）、`Fixtures`、`RealXcodeBuild` 与录制用的命令类型，改为 `package` 访问级别；`XcodeBuildTests` 各文件加 `import TestingSupport` | 新旧测试共用替身与夹具 | 1 |
 | `Tests/XcodeBuildCommandLineTests/*.swift` | 新增 | 参数渲染、选设备、结果包位置与清理、退出状态、结果包解码与报告渲染、schemes、app-path | 逐步的行为清单 | 2–5 |
-| `Tests/Fixtures/Outputs/Xcode-{27.2,26.6}/build-results-*.json`、`test-results-summary-failures.json` | 新增 | 两个版本录的 `build-results`（编译错误、test 动作；27.2 另有占位错误）与 `test-results summary`；`-showdestinations`、`-list` 沿用已有夹具 | 解码测试不依赖真实构建 | 4 |
+| `Tests/Fixtures/Outputs/Xcode-{27.2,26.6}/build-results-*.json`、`test-results-summary-failures.json` | 新增 | 两个版本录的 `build-results`（编译错误、test 动作；27.2 另有占位错误与编译失败的 test 动作）、`test-results summary` 与 `test-results tests`；`-showdestinations`、`-list` 沿用已有夹具 | 解码测试不依赖真实构建 | 4 |
 | `Tests/SwiftXcodeBuildCommandTests/*.swift` | 新增 | 子命令解析与校验报错 | 命令行就是契约 | 1、2 |
 | `Tests/XcodeBuildCommandLineTests/RealBuildTests.swift` | 新增 | `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 时对一个最小工程真跑 build / test，核对报告与退出状态 | 端到端验证 | 6 |
 | `Install swift-xcode-build.command` | 新增 | 仿 build-slot：经 `queued-build` 做 release 构建，链接到 `~/.local/bin/swift-xcode-build`，支持 `--non-interactive` | 三台机器安装 | 6 |
@@ -196,12 +197,14 @@ swift-xcode-build (package)
 │     ├── + DestinationResolver ────────▶ XcodeBuild.ShowDestinationsCommand
 │     ├── + ActionRunner ───────────────▶ XcodeBuild.XcodeBuildTool.run(_:body:)
 │     │       └── + ExecutableLocator    xcodebuild from PATH
-│     ├── + RunArtifactsLocation         <DerivedData>/Logs/swift-xcode-build/*.{xcresult,log}
+│     ├── + RunArtifactsLocation         <DerivedData>/Logs/swift-xcode-build/*.{xcresult,log,json}
 │     ├── + ResultBundleReader ─────────▶ xcrun xcresulttool (swift-subprocess)
-│     ├── + ActionReport                 text | json
+│     ├── + ActionReport                 text | json, saved as <run>.json
+│     ├── + BuildTiming                  from xcresulttool get log --type build
+│     ├── + RunComparison, SavedReports  report and compare read the saved <run>.json
 │     └── + SchemeListing, AppPathResolver ─▶ ListCommand, ShowBuildSettingsCommand
 ├── + SwiftXcodeBuildCommand            executable product "swift-xcode-build" (ArgumentParser)
-│     └── build | test | schemes | app-path
+│     └── build | test | schemes | app-path | report | compare
 └── + TestingSupport                    FakeXcodeBuild, moved from XcodeBuildTests
 
 agent toolchain on each machine
@@ -230,7 +233,10 @@ queued-build swift-xcode-build test --platform ios-simulator --scheme App --deri
       ├─ ResultBundleReader
       │    xcrun xcresulttool get build-results        --path <bundle> --compact
       │    xcrun xcresulttool get test-results summary --path <bundle> --compact
-      ├─ ActionReport → stdout (text or json); log tail when there is no bundle
+      │    xcrun xcresulttool get test-results tests   --path <bundle> --compact   (when tests failed)
+      │    xcrun xcresulttool get log --type build     --path <bundle> --compact   (with --timing)
+      ├─ ActionReport → stdout (text or json); log excerpt when nothing else explains a failure
+      │    and D/Logs/swift-xcode-build/test-<timestamp>.json for report and compare
       └─ exit with xcodebuild's status
 ```
 
@@ -348,6 +354,8 @@ public struct ActionOutcome: Sendable, Hashable {
 struct ResultBundleReader: Sendable {
     func buildResults(at bundle: FilePath) async throws -> BuildResults
     func testSummary(at bundle: FilePath) async throws -> TestSummary
+    func testTree(at bundle: FilePath) async throws -> TestTree   // get test-results tests, only when tests failed
+    func buildLog(at bundle: FilePath) async throws -> BuildLog   // get log --type build, only with --timing
 }
 
 struct ResultIssue: Decodable, Sendable, Hashable {
@@ -371,6 +379,7 @@ struct TestFailure: Decodable, Sendable, Hashable {
     var targetName: String?
     var testIdentifierString: String?
     var failureText: String
+    var location: SourceLocation?   // filled in from the test tree, not decoded
 }
 
 struct TestSummary: Decodable, Sendable, Hashable {
@@ -384,7 +393,12 @@ struct TestSummary: Decodable, Sendable, Hashable {
 }
 ```
 
-经 swift-subprocess 跑 `/usr/bin/xcrun xcresulttool …`，继承 `DEVELOPER_DIR`。字段名以第 4 步录下的 27.2 与 26.6 fixture 为准，上面是按 `--schema` 写的初稿。结果包不存在、或 `xcresulttool` 失败时，报告退回日志尾部。
+经 swift-subprocess 跑 `/usr/bin/xcrun xcresulttool …`，继承 `DEVELOPER_DIR`。字段名以第 4 步录下的 27.2 与 26.6 fixture 为准；缺的字段按空值解码，两个版本共用一套模型。结果包不存在、或 `xcresulttool` 失败时，报告附日志摘录并加一行 `note:`，退出状态不变。
+
+- **行列号**：`sourceURL` 片段里的行列号从 0 开始，`SourceLocation` 换算成编译器打印的从 1 开始的形式。
+- **失败测试的位置**：`test-results summary` 的失败条目没有源码位置，要读 `test-results tests` 的测试树。Xcode 27 的失败节点带 `sourceLocation`（`filePath`、`lineNumber`，从 1 开始）；Xcode 26 只把 `File.swift:6: ` 写在失败消息前面，工具从消息里解析。树与摘要按 target、测试标识和出现顺序对应（`TestTree.locating(_:)`）。
+- **构建前就失败**：结果包里只有 `xcodebuild encountered an error (N)` 这条占位错误，按「没有别的能解释失败」处理，附日志摘录。
+- **耗时**：`get log --type build` 的根节点 `duration` 是构建耗时，`subsections` 是各任务（标题、`startTime`、`duration`、命令详情里的 target 名）。只统计顶层任务，批量编译下的逐文件子节点不重复计。
 
 ### 报告
 
@@ -395,7 +409,7 @@ struct TestSummary: Decodable, Sendable, Hashable {
 error: Sources/App/LoginView.swift:42:17: cannot find 'session' in scope [App]
 warnings: 12 (pass --warnings to list them)
 tests: 120 passed, 2 failed, 3 skipped
-failed: AppTests/LoginTests/testInvalidPassword() — LoginTests.swift:44: XCTAssertEqual failed: ("401") is not equal to ("403")
+failed: AppTests/LoginTests/testInvalidPassword(): Tests/LoginTests.swift:44: XCTAssertEqual failed: ("401") is not equal to ("403")
 result: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.xcresult
 log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 ```
@@ -453,7 +467,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 
 ## 落地步骤
 
-0. **提案入库** —— 改动地图里的两个 README 行（登记 `draft`）
+0. **提案入库**（已完成）—— 改动地图里的两个 README 行（登记 `draft`）
    - 行为：无代码变化。
 
 1. **骨架**（已完成）—— `Package.swift`、`SwiftXcodeBuild`、`CommonOptions`（结构）、`TestingSupport` 的移动、`SwiftXcodeBuildCommandTests`
@@ -521,7 +535,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`installCommandLinksExecutableIntoLocalBin`（安装脚本已写好，按「自己写的脚本先给用户看」的规则未运行，留到第 7 步与用户确认后再跑）
    - 全部测试在 Xcode 27.2 与 26.6 下各跑一遍（26.6 设 `DEVELOPER_DIR`，scratch 目录另开）。
 
-7. **切换 agent 工具链（仓库外）** —— 改动地图里所有 iCloud 与三台机器的行；改全局指令前先读 `maintain-agent-config` skill
+7. **切换 agent 工具链（仓库外，后续项）** —— 改动地图里所有 iCloud 与三台机器的行；改全局指令前先读 `maintain-agent-config` skill。用户选择先收尾、再切换：本提案落地时这一步还没做，动手前再与用户确认一次；做完在决策日志里补一行
    - 行为：`queuedBuildAppendsJobsToSwiftXcodeBuildBuild`
    - 行为：`queuedBuildAppendsParallelTestingWorkersToTest`
    - 行为：`queuedBuildKeepsExplicitJobs`
@@ -547,8 +561,8 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 
 **收尾时必须判断两件事**（判断结果写进决策日志，不允许沉默跳过）：
 
-- **要不要配套专题文章** —— 使用指南已计划（命令行与 JSON 是调用方契约）。实现说明视第 4 步是否踩到结果包读取的坑再定。
-- **有没有引入新术语** —— 「结果包」「运行产物目录」等，落地时登记进 `Documentations/Glossary.md`。
+- **要不要配套专题文章** —— 使用指南已写（命令行与 JSON 是调用方契约）。第 4 步踩到了结果包读取的坑，所以另写了实现说明（结论见决策日志最后一行）。
+- **有没有引入新术语** —— 「结果包」「运行产物目录」已登记进 `Documentations/Glossary.md`。
 
 ## 决策日志
 
@@ -572,3 +586,4 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 报告与提示的四处改进 | 用户让 agent 找用起来别扭的地方后批准：失败测试补上文件和行号（读 `get test-results tests` 的测试树，按测试与顺序对应；Xcode 27 有 `sourceLocation`，26 只在消息前写文件名）；没有诊断时只列日志里含 `error:` 的行、查询失败只印 xcodebuild 的错误行；去掉完全重复的条目、宏展开临时文件里与调用处重复的条目和有别的错误时的「Testing cancelled」；开跑时往 stderr 报目标设备和日志路径。JSON 的 `logTail` 改为 `logExcerpt`（未发布，`schemaVersion` 仍为 1） |
 | 2026-11-30 | 追加耗时分析、`report`、`compare` | 用户读了 Tuist 关于让 AI 读懂 Xcode 构建的文章后批准追加。数据取自结果包的构建日志（`xcresulttool get log`），不替换构建服务：后者依赖随时会变的内部协议，还会与构建槽位接管 xcodebuild 的机制叠加。依赖图、关键路径、缓存命中率只有协议里有，不做 |
 | 2026-11-30 | 第二批实现完成 | 在 FrameworkToolbox 上实测后又改了三处：不到 0.05 秒的任务与 target 不列（增量构建里全是 `0.0s`）；`1 task` 的单复数；`compare` 不给较早的那次时，找同动作、同 scheme 的上一次，而不是简单的 `latest~1`（否则会拿 build 去比 test）。Xcode 27.2 与 26.6 下全部测试通过 |
+| 2026-11-30 | Implemented，编号 0002 | 实现合进 `main`；落地前在 Xcode 27.2 与 26.6 下重跑全部测试，都通过。第 7 步（仓库外的工具链切换）列为后续项：用户选择先收尾、再切换，动手前再确认一次。文档：使用指南已随代码同步；第 4 步踩到的结果包读取的坑（行列号从 0 开始、两个 Xcode 版本给失败测试位置的方式不同、构建前失败只有占位错误），连同去噪、耗时、存下的报告与对比的规则，另写成[实现说明](../Internal/CommandLineToolImplementation.md)；术语表的「运行产物目录」补上存下的报告和指认一次运行的写法，没有别的新术语 |

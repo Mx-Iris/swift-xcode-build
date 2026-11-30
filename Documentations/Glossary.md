@@ -61,7 +61,7 @@ xcodebuild 用 `-resultBundlePath` 写出的 `.xcresult` 目录，装着一次�
 
 ### 运行产物目录
 
-命令行工具存放结果包和完整日志的目录：`<产物目录>/Logs/swift-xcode-build`，没给 `--derived-data-path` 时是 `$TMPDIR/swift-xcode-build`。每次运行的两个文件以动作加 UTC 时间命名（`test-20261130T021500Z.xcresult` 与 `.log`），目录只留最近 10 次。
+命令行工具存放结果包和完整日志的目录：`<产物目录>/Logs/swift-xcode-build`，没给 `--derived-data-path` 时是 `$TMPDIR/swift-xcode-build`。每次运行的三个文件以动作加 UTC 时间命名（`test-20261130T021500Z.xcresult`、`.log`，以及存下的报告 `.json`），目录只留最近 10 次。`report` 与 `compare` 用 `latest`、`latest~N`、运行名或文件路径指认其中一次。
 
 - **主要出现在**：`Sources/XcodeBuildCommandLine/RunArtifactsLocation.swift`
 - **延伸阅读**：[命令行工具使用指南](Guides/CommandLineTool.md)

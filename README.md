@@ -174,7 +174,7 @@ swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-
 ** TEST FAILED ** exit 65 · 1m12s · App · iPhone 17 Pro (iOS 27.2), chosen automatically
 error: Sources/LoginView.swift:42:17: Cannot find 'session' in scope [App]
 tests: 120 passed, 2 failed, 3 skipped
-failed: AppTests/LoginTests/testInvalidPassword(): XCTAssertEqual failed: ("401") is not equal to ("403")
+failed: AppTests/LoginTests/testInvalidPassword(): Tests/LoginTests.swift:44: XCTAssertEqual failed: ("401") is not equal to ("403")
 result: build/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.xcresult
 log: build/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 ```
