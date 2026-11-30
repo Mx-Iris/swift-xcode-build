@@ -70,11 +70,28 @@ package struct TestFailure: Decodable, Sendable, Hashable {
     /// What went wrong; may span several lines.
     package var failureText: String
 
-    package init(testName: String, targetName: String? = nil, testIdentifierString: String? = nil, failureText: String) {
+    /// Where the failing expectation or assertion is, when the result bundle's test tree says.
+    package var location: SourceLocation?
+
+    private enum CodingKeys: String, CodingKey {
+        case testName
+        case targetName
+        case testIdentifierString
+        case failureText
+    }
+
+    package init(
+        testName: String,
+        targetName: String? = nil,
+        testIdentifierString: String? = nil,
+        failureText: String,
+        location: SourceLocation? = nil
+    ) {
         self.testName = testName
         self.targetName = targetName
         self.testIdentifierString = testIdentifierString
         self.failureText = failureText
+        self.location = location
     }
 
     /// The test as `-only-testing` names it: `Target/Class/test()` or `Target/test()`.
@@ -121,6 +138,118 @@ package struct TestSummary: Decodable, Sendable, Hashable {
     }
 }
 
+/// What `xcresulttool get test-results tests` reports: the tree of test
+/// plans, bundles, suites, cases, and failure messages.
+package struct TestTree: Decodable, Sendable, Hashable {
+    package var testNodes: [TestNode]
+
+    private enum CodingKeys: String, CodingKey {
+        case testNodes
+    }
+
+    package init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        testNodes = try container.decodeIfPresent([TestNode].self, forKey: .testNodes) ?? []
+    }
+
+    /// The failures with the location of each, matched to the test tree by
+    /// target, test, and order: the n-th failure of a test in the summary is
+    /// the n-th failure message under that test in the tree.
+    ///
+    /// Xcode 27 gives a failure message a `sourceLocation`; Xcode 26 writes
+    /// `File.swift:6: ` in front of its text instead, with no directory.
+    package func locating(_ failures: [TestFailure]) -> [TestFailure] {
+        var locationsByTest: [String: [SourceLocation?]] = [:]
+        func visit(_ node: TestNode, targetName: String?) {
+            var targetName = targetName
+            if node.nodeType?.hasSuffix("test bundle") == true {
+                targetName = node.name
+            }
+            if node.nodeType == "Test Case", let identifier = node.nodeIdentifier {
+                locationsByTest[Self.key(targetName: targetName, test: identifier), default: []] += node.failureMessageLocations()
+                return
+            }
+            for child in node.children {
+                visit(child, targetName: targetName)
+            }
+        }
+        for node in testNodes {
+            visit(node, targetName: nil)
+        }
+        return failures.map { failure in
+            var failure = failure
+            let key = Self.key(targetName: failure.targetName, test: failure.testIdentifierString ?? failure.testName)
+            if var locations = locationsByTest[key], !locations.isEmpty {
+                failure.location = locations.removeFirst()
+                locationsByTest[key] = locations
+            }
+            return failure
+        }
+    }
+
+    private static func key(targetName: String?, test: String) -> String {
+        (targetName ?? "") + "/" + test
+    }
+}
+
+/// A node of the test tree.
+package struct TestNode: Decodable, Sendable, Hashable {
+    /// Such as `Test Plan`, `Unit test bundle`, `Test Suite`, `Test Case`, `Failure Message`.
+    package var nodeType: String?
+
+    /// For a test case, the test as the summary identifies it, such as `LegacyTests/testFailsToo()`.
+    package var nodeIdentifier: String?
+
+    package var name: String
+    package var sourceLocation: NodeSourceLocation?
+    package var children: [TestNode]
+
+    /// A file and a one-based line.
+    package struct NodeSourceLocation: Decodable, Sendable, Hashable {
+        package var filePath: String
+        package var lineNumber: Int
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case nodeType
+        case nodeIdentifier
+        case name
+        case sourceLocation
+        case children
+    }
+
+    package init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        nodeType = try container.decodeIfPresent(String.self, forKey: .nodeType)
+        nodeIdentifier = try container.decodeIfPresent(String.self, forKey: .nodeIdentifier)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        sourceLocation = try container.decodeIfPresent(NodeSourceLocation.self, forKey: .sourceLocation)
+        children = try container.decodeIfPresent([TestNode].self, forKey: .children) ?? []
+    }
+
+    /// The location of each failure message under this node, in order.
+    func failureMessageLocations() -> [SourceLocation?] {
+        if nodeType == "Failure Message" {
+            if let sourceLocation {
+                return [SourceLocation(path: FilePath(sourceLocation.filePath), line: sourceLocation.lineNumber)]
+            }
+            return [Self.locationPrefix(of: name)]
+        }
+        return children.flatMap { $0.failureMessageLocations() }
+    }
+
+    /// `FailingTests.swift:6` from a message such as `FailingTests.swift:6: Expectation failed: …`.
+    static func locationPrefix(of message: String) -> SourceLocation? {
+        let parts = message.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let line = Int(parts[1]), parts[2].hasPrefix(" "),
+            !parts[0].isEmpty, parts[0].contains("."), !parts[0].contains(" ")
+        else {
+            return nil
+        }
+        return SourceLocation(path: FilePath(String(parts[0])), line: line)
+    }
+}
+
 /// Why a result bundle could not be read.
 package struct ResultBundleReadingError: Error, Sendable, CustomStringConvertible {
     package var description: String
@@ -145,6 +274,10 @@ package struct ResultBundleReader: Sendable {
 
     package func testSummary(at bundle: FilePath) async throws -> TestSummary {
         try await decode(TestSummary.self, arguments: ["xcresulttool", "get", "test-results", "summary", "--path", bundle.string, "--compact"])
+    }
+
+    package func testTree(at bundle: FilePath) async throws -> TestTree {
+        try await decode(TestTree.self, arguments: ["xcresulttool", "get", "test-results", "tests", "--path", bundle.string, "--compact"])
     }
 
     private func decode<Value: Decodable>(_ type: Value.Type, arguments: [String]) async throws -> Value {

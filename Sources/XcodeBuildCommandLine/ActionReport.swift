@@ -23,6 +23,50 @@ package struct ReportedIssue: Sendable, Hashable {
     package var isGenericXcodebuildFailure: Bool {
         location == nil && message.hasPrefix("xcodebuild encountered an error")
     }
+
+    /// Whether this is xcodebuild's note that a test run stopped because its build failed.
+    var isTestingCancelledNotice: Bool {
+        location == nil && message == "Testing cancelled because the build failed."
+    }
+
+    /// Whether the issue is in the temporary file of a macro expansion
+    /// rather than in a source file.
+    var isInMacroExpansion: Bool {
+        guard let path = location?.path else {
+            return false
+        }
+        return path.string.contains("/swift-generated-sources/") && path.lastComponent?.string.hasPrefix("@__swiftmacro_") == true
+    }
+
+    /// The issues without exact repeats, without the copies of an issue
+    /// that a macro expansion reports where the macro is also used, and
+    /// without xcodebuild's notes that say nothing the others don't.
+    static func withoutNoise(_ issues: [ReportedIssue]) -> [ReportedIssue] {
+        var seen = Set<ReportedIssue>()
+        let unique = issues.filter { seen.insert($0).inserted && !$0.isGenericXcodebuildFailure }
+        let messagesOutsideMacros = Set(unique.filter { !$0.isInMacroExpansion }.map(\.message))
+        let kept = unique.filter { !($0.isInMacroExpansion && messagesOutsideMacros.contains($0.message)) }
+        if kept.contains(where: { !$0.isTestingCancelledNotice }) {
+            return kept.filter { !$0.isTestingCancelledNotice }
+        }
+        return kept
+    }
+}
+
+/// The part of the log a report shows when nothing else explains a failure.
+package enum LogExcerpt: Sendable, Hashable {
+    /// The lines that contain `error:`, such as `xcodebuild: error: …`.
+    case errorLines([String])
+
+    /// The last lines that aren't blank.
+    case lastLines([String])
+
+    package var lines: [String] {
+        switch self {
+        case .errorLines(let lines), .lastLines(let lines):
+            lines
+        }
+    }
 }
 
 /// How many tests ran and how they ended.
@@ -64,8 +108,8 @@ package struct ActionReport: Sendable, Hashable {
     package var resultBundlePath: FilePath?
     package var logPath: FilePath
 
-    /// The last lines of the log, shown when the report has nothing else to explain a failure.
-    package var logTail: [String]
+    /// Lines of the log, shown when the report has nothing else to explain a failure.
+    package var logExcerpt: LogExcerpt?
 
     /// Things the reader should know that aren't xcodebuild's diagnostics,
     /// such as a result bundle that could not be read.
@@ -85,7 +129,7 @@ package struct ActionReport: Sendable, Hashable {
         testFailures: [TestFailure] = [],
         resultBundlePath: FilePath? = nil,
         logPath: FilePath,
-        logTail: [String] = [],
+        logExcerpt: LogExcerpt? = nil,
         notices: [String] = []
     ) {
         self.kind = kind
@@ -101,7 +145,7 @@ package struct ActionReport: Sendable, Hashable {
         self.testFailures = testFailures
         self.resultBundlePath = resultBundlePath
         self.logPath = logPath
-        self.logTail = logTail
+        self.logExcerpt = logExcerpt
         self.notices = notices
     }
 
@@ -156,14 +200,24 @@ package struct ActionReportRenderer: Sendable {
             lines.append("tests: " + counts.joined(separator: ", "))
         }
         for failure in report.testFailures {
-            lines.append("failed: \(failure.identifier): " + indentContinuationLines(failure.failureText))
+            var line = "failed: \(failure.identifier): "
+            if let location = failure.location {
+                line += location.displayText(relativeTo: workingDirectory) + ": "
+            }
+            lines.append(line + indentContinuationLines(failure.failureText))
         }
         for notice in report.notices {
             lines.append("note: " + indentContinuationLines(notice))
         }
-        if !report.logTail.isEmpty {
+        switch report.logExcerpt {
+        case .errorLines(let excerpt):
+            lines.append("errors in the log:")
+            lines += excerpt.map { "  " + $0 }
+        case .lastLines(let excerpt):
             lines.append("last lines of the log:")
-            lines += report.logTail.map { "  " + $0 }
+            lines += excerpt.map { "  " + $0 }
+        case nil:
+            break
         }
         if let resultBundlePath = report.resultBundlePath {
             lines.append("result: " + resultBundlePath.string)
@@ -268,6 +322,26 @@ struct ActionReportJSON: Encodable {
     struct Failure: Encodable {
         var test: String
         var message: String
+        var file: String?
+        var line: Int?
+
+        private enum CodingKeys: String, CodingKey {
+            case test, message, file, line
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(test, forKey: .test)
+            try container.encode(message, forKey: .message)
+            try container.encode(file, forKey: .file)
+            try container.encode(line, forKey: .line)
+        }
+    }
+
+    struct Excerpt: Encodable {
+        /// `errorLines` or `lastLines`.
+        var kind: String
+        var lines: [String]
     }
 
     struct Tests: Encodable {
@@ -293,7 +367,7 @@ struct ActionReportJSON: Encodable {
     var tests: Tests?
     var resultBundlePath: String?
     var logPath: String
-    var logTail: [String]
+    var logExcerpt: Excerpt?
     var notices: [String]
 
     init(report: ActionReport, listsWarnings: Bool) {
@@ -328,18 +402,27 @@ struct ActionReportJSON: Encodable {
                 failed: counts.failed,
                 skipped: counts.skipped,
                 expectedFailures: counts.expectedFailures,
-                failures: report.testFailures.map { Failure(test: $0.identifier, message: $0.failureText) }
+                failures: report.testFailures.map {
+                    Failure(test: $0.identifier, message: $0.failureText, file: $0.location?.path.string, line: $0.location?.line)
+                }
             )
         }
         resultBundlePath = report.resultBundlePath?.string
         logPath = report.logPath.string
-        logTail = report.logTail
+        logExcerpt = report.logExcerpt.map { excerpt in
+            switch excerpt {
+            case .errorLines(let lines):
+                Excerpt(kind: "errorLines", lines: lines)
+            case .lastLines(let lines):
+                Excerpt(kind: "lastLines", lines: lines)
+            }
+        }
         notices = report.notices
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, action, succeeded, exitStatus, durationSeconds, scheme, configuration, destination
-        case errors, warningCount, warnings, tests, resultBundlePath, logPath, logTail, notices
+        case errors, warningCount, warnings, tests, resultBundlePath, logPath, logExcerpt, notices
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -359,7 +442,7 @@ struct ActionReportJSON: Encodable {
         try container.encode(tests, forKey: .tests)
         try container.encode(resultBundlePath, forKey: .resultBundlePath)
         try container.encode(logPath, forKey: .logPath)
-        try container.encode(logTail, forKey: .logTail)
+        try container.encode(logExcerpt, forKey: .logExcerpt)
         try container.encode(notices, forKey: .notices)
     }
 }

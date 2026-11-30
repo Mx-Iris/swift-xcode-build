@@ -39,7 +39,8 @@ struct ActionOptions: ParsableArguments {
         let runner = ActionRunner(
             tool: CommandEnvironment.makeTool(),
             temporaryDirectory: CommandEnvironment.temporaryDirectory,
-            logEchoDestination: echoesLog ? .standardError : nil
+            logEchoDestination: echoesLog ? .standardError : nil,
+            statusDestination: .standardError
         )
         let actionReport: ActionReport
         do {

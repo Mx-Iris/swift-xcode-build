@@ -385,7 +385,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 ```
 
 - 成功时只有状态行、警告数、测试计数和两行路径。
-- JSON 是一个对象：`schemaVersion`（1）、`action`、`succeeded`、`exitStatus`、`durationSeconds`、`scheme`、`configuration`、`destination`、`errors[]`、`warnings[]`（仅 `--warnings` 时有内容，计数总是给）、`tests`（只在 test 时有）、`resultBundlePath`、`logPath`、`logTail`（只在没有结果包时有）。字段写进使用指南，改字段要升 `schemaVersion`。
+- JSON 是一个对象：`schemaVersion`（1）、`action`、`succeeded`、`exitStatus`、`durationSeconds`、`scheme`、`configuration`、`destination`、`errors[]`、`warnings[]`（仅 `--warnings` 时有内容，计数总是给）、`tests`（只在 test 时有）、`resultBundlePath`、`logPath`、`logExcerpt`（没有别的能解释失败时才有）、`notices`。字段写进使用指南，改字段要升 `schemaVersion`。
 - 路径在当前目录之内时显示相对路径，否则显示绝对路径。
 
 ### schemes 与 app-path
@@ -539,3 +539,4 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 在真实工程上实测 | 用户要求实测：XCOrganizer（macOS app）构建与 `app-path`、FrameworkToolbox 的 iOS 模拟器构建与 914 个测试（与原始日志逐个核对一致）、副本里的编译错误与失败测试、写错 scheme、`--warnings`、JSON 都符合设计；与 XcodeBuildMCP 编同一工程，编译任务数相同、耗时相当 |
 | 2026-11-30 | 默认跳过插件与宏的校验 | 实测发现公司那台的 Xcode 默认设置（`IDESkipMacroFingerprintValidation`）关了宏校验，没设的机器上依赖包里未被信任的宏会让无人值守的构建失败；XcodeBuildMCP 也默认带这两个参数。用户批准 |
 | 2026-11-30 | 测试因编译失败没跑时不写测试计数 | 这种情况下 xcresulttool 给出全是 0 的计数，「0 passed, 0 failed」会被误读成跑了 0 个测试。用户批准 |
+| 2026-11-30 | 报告与提示的四处改进 | 用户让 agent 找用起来别扭的地方后批准：失败测试补上文件和行号（读 `get test-results tests` 的测试树，按测试与顺序对应；Xcode 27 有 `sourceLocation`，26 只在消息前写文件名）；没有诊断时只列日志里含 `error:` 的行、查询失败只印 xcodebuild 的错误行；去掉完全重复的条目、宏展开临时文件里与调用处重复的条目和有别的错误时的「Testing cancelled」；开跑时往 stderr 报目标设备和日志路径。JSON 的 `logTail` 改为 `logExcerpt`（未发布，`schemaVersion` 仍为 1） |

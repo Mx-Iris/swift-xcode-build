@@ -566,7 +566,7 @@ result: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.xc
 log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</code></pre>
       <ul>
         <li>成功时只有状态行、警告数、测试计数和两行路径。</li>
-        <li>JSON 对象：<code>schemaVersion</code>（1）、<code>action</code>、<code>succeeded</code>、<code>exitStatus</code>、<code>durationSeconds</code>、<code>scheme</code>、<code>configuration</code>、<code>destination</code>、<code>errors[]</code>、<code>warnings[]</code>（仅 <code>--warnings</code> 时有内容，计数总是给）、<code>tests</code>（只在 test 时有）、<code>resultBundlePath</code>、<code>logPath</code>、<code>logTail</code>（只在没有结果包时有）。改字段要升 <code>schemaVersion</code>。</li>
+        <li>JSON 对象：<code>schemaVersion</code>（1）、<code>action</code>、<code>succeeded</code>、<code>exitStatus</code>、<code>durationSeconds</code>、<code>scheme</code>、<code>configuration</code>、<code>destination</code>、<code>errors[]</code>、<code>warnings[]</code>（仅 <code>--warnings</code> 时有内容，计数总是给）、<code>tests</code>（只在 test 时有）、<code>resultBundlePath</code>、<code>logPath</code>、<code>logExcerpt</code>（没有别的能解释失败时才有）、<code>notices</code>。改字段要升 <code>schemaVersion</code>。</li>
         <li>路径在当前目录之内时显示相对路径，否则显示绝对路径。</li>
       </ul>
     </div>
@@ -672,7 +672,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>15 条，最近一条：测试因编译失败没跑时不写测试计数</summary>
+    <summary>16 条，最近一条：报告与提示的四处改进</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -693,6 +693,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</
           <tr><td class="numeric">2026-11-30</td><td>在真实工程上实测</td><td>XCOrganizer 构建与 <code>app-path</code>、FrameworkToolbox 的模拟器构建与 914 个测试、副本里的编译错误与失败测试、写错 scheme、<code>--warnings</code>、JSON 都符合设计；与 XcodeBuildMCP 编译任务数相同、耗时相当</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>默认跳过插件与宏的校验</td><td>没设 <code>IDESkipMacroFingerprintValidation</code> 的机器上，依赖包里未被信任的宏会让无人值守的构建失败。用户批准</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>测试因编译失败没跑时不写测试计数</td><td>全是 0 的计数会被误读成跑了 0 个测试。用户批准</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>报告与提示的四处改进</td><td>失败测试补上文件和行号；没有诊断时只列日志里的 <code>error:</code> 行，查询失败只印 xcodebuild 的错误行；去掉重复与无用条目；开跑时往 stderr 报目标设备和日志路径。JSON 的 <code>logTail</code> 改为 <code>logExcerpt</code></td></tr>
         </tbody>
       </table>
       </div>

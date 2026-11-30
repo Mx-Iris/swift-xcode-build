@@ -112,7 +112,7 @@ enum CommandEnvironment {
     /// failed, 1 when the question has no answer, and 70 when the command
     /// itself failed.
     static func fail(_ error: any Error) -> any Error {
-        FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+        FileHandle.standardError.write(Data((FailureMessage.text(for: error) + "\n").utf8))
         if let error = error as? XcodeBuildError, error.code == .commandFailed, case .exited(let status)? = error.terminationStatus {
             return ExitCode(status)
         }

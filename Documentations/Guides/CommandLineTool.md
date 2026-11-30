@@ -74,16 +74,18 @@ swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-
 error: Sources/LoginView.swift:42:17: Cannot find 'session' in scope [App]
 warnings: 2 (pass --warnings to list them)
 tests: 120 passed, 2 failed, 3 skipped
-failed: AppTests/LoginTests/testInvalidPassword(): XCTAssertEqual failed
+failed: AppTests/LoginTests/testInvalidPassword(): Tests/LoginTests.swift:44: XCTAssertEqual failed
 result: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.xcresult
 log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 ```
 
 - **状态行**用 xcodebuild 自己的叫法：`BUILD`、`TEST BUILD`（build-for-testing）、`TEST`、`TEST EXECUTE`（test-without-building），结果是 `SUCCEEDED`、`FAILED` 或 `INTERRUPTED`（被信号终止）。退出状态非 0 时写出来。
+- **开跑时先报一行**：选好设备、分配好日志之后，往 stderr 写一行 `swift-xcode-build: test App on iPhone 17 (iOS 27.0), chosen automatically; log: <日志路径>`，等结果的人可以先去看日志。报告本身照旧写在 stdout。
 - **错误和警告来自结果包**（`xcrun xcresulttool get build-results`），不解析日志文本。位置是编译器打印的那种从 1 开始的行列号；结果包里记的是从 0 开始的，工具已经换算。路径在当前目录之内时显示相对路径。
+- **去掉重复和没用的条目**：完全相同的条目只报一次；宏展开临时文件（`swift-generated-sources/@__swiftmacro_…`）里的条目，在宏的调用处也报了同样的消息时只留调用处那条；xcodebuild 的占位错误（`xcodebuild encountered an error (N)`），以及有别的错误时的 `Testing cancelled because the build failed.`，都不列。警告数按去重之后算。
 - **警告默认只给个数**，`--warnings` 才逐条列出（静态分析的警告也算在内）。增量构建只报这次重新编译的文件里的警告，没改动的文件的警告不会再出现，警告数因此会比全量构建少——这是 xcodebuild 本身的行为。
-- **测试计数和失败的测试来自** `xcrun xcresulttool get test-results summary`，swift-testing 和 XCTest 都在里面。测试因为编译失败没跑起来时，xcresulttool 照样给出全是 0 的计数，报告不写 `tests:` 这一行，只列编译错误（包括 xcodebuild 的 `Testing cancelled because the build failed.`）。失败的测试按 `-only-testing` 能用的写法列出（`Target/Class/test()` 或 `Target/test()`），可以直接拿去重跑。
-- **没有别的能解释失败时，打印日志最后 30 行非空行**：xcodebuild 没写结果包（例如用法错误），或者结果包里只有 xcodebuild 的占位错误 `xcodebuild encountered an error (65)`（例如 scheme 名写错）。`note:` 行说明结果包缺失或读不出来。
+- **测试计数和失败的测试来自** `xcrun xcresulttool get test-results summary`，swift-testing 和 XCTest 都在里面。测试因为编译失败没跑起来时，xcresulttool 照样给出全是 0 的计数，报告不写 `tests:` 这一行，只列编译错误（包括 xcodebuild 的 `Testing cancelled because the build failed.`）。失败的测试按 `-only-testing` 能用的写法列出（`Target/Class/test()` 或 `Target/test()`），可以直接拿去重跑。有失败时另读一次 `get test-results tests` 的测试树，给每条失败补上断言所在的文件和行号：Xcode 27 给完整路径；Xcode 26 只在失败信息前面写文件名（`FailingTests.swift:6: …`），报告里就只有文件名。读不到测试树时照常列失败，只是没有位置。
+- **没有别的能解释失败时，打印日志里的错误行**：xcodebuild 没写结果包（例如用法错误），或者结果包里只有占位错误（例如 scheme 名写错）。日志里含 `error:` 的行（最多 20 行，例如 `xcodebuild: error: The workspace named "App" does not contain a scheme named "Nope".`）列在 `errors in the log:` 下；一行都没有时退回日志最后 30 行非空行，列在 `last lines of the log:` 下。`note:` 行说明结果包缺失或读不出来。
 - `--verbose` 让 xcodebuild 的日志在运行时同时写到 stderr；报告照旧写在 stdout。
 
 ### JSON
@@ -99,9 +101,10 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 | `destination` | `specifier`（传给 `-destination` 的值）、`name`、`chosenAutomatically` |
 | `errors`、`warnings` | 每条 `message`、`file`（绝对路径）、`line`、`column`、`target`；`warnings` 只在 `--warnings` 时有内容 |
 | `warningCount` | 警告总数，总是给 |
-| `tests` | `total`、`passed`、`failed`、`skipped`、`expectedFailures`、`failures`（每条 `test`、`message`）；build 时为 `null` |
+| `tests` | `total`、`passed`、`failed`、`skipped`、`expectedFailures`、`failures`（每条 `test`、`message`、`file`、`line`，没有位置时后两项为 `null`）；build 时、以及测试因编译失败没跑时为 `null` |
 | `resultBundlePath`、`logPath` | 没有结果包时 `resultBundlePath` 为 `null` |
-| `logTail`、`notices` | 同文本报告里的日志尾部和 `note:` 行 |
+| `logExcerpt` | 没有时为 `null`；有时是 `{"kind": "errorLines" 或 "lastLines", "lines": [...]}`，同文本报告里的日志摘录 |
+| `notices` | 同文本报告里的 `note:` 行 |
 
 `schemes --output json` 打印 `name`、`kind`（`project` 或 `workspace`）、`schemes`，工程另有 `targets`、`configurations`；`app-path --output json` 打印 `{"target", "path"}` 的数组。
 
@@ -116,6 +119,8 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 查询失败时 xcodebuild 的退出状态 | `schemes`、`app-path`、自动挑模拟器时的查询失败 |
 | 70 | 工具自身失败：启动不了 xcodebuild、没有可挑的模拟器、写不了产物目录等 |
 
+`schemes`、`app-path` 等查询失败时，stderr 上只印 xcodebuild 自己的 `error:` 行（例如 `xcodebuild: error: The directory … does not contain an Xcode project, workspace or package.`）；没有这种行时才印完整的错误。
+
 结果包读不出来**不改变**退出状态，只在报告里加一行 `note:`。所以判断成败看退出状态就够了，不用解析报告。
 
 ## 和构建队列、Xcode 选择的关系
@@ -128,7 +133,7 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 
 - 不做装到模拟器并启动、启动 macOS app。需要时用 `xcrun simctl install` / `xcrun simctl launch` 或 `open`。
 - 不做会话默认值或项目配置文件，每次都写全参数。
-- 失败测试只有名字和失败信息，没有源码位置（`test-results summary` 不给）；要看细节就打开报告里的结果包。
+- Xcode 26 下失败测试的位置只有文件名，没有目录。
 - 构建槽位的替身接管 xcodebuild 后，结果包里的路径是槽位副本的路径，工具不会映射回 worktree。
 
 ## 如何验证的

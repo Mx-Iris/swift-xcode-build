@@ -108,7 +108,13 @@ struct `The report` {
         ],
         warningCount: 2,
         tests: TestCounts(total: 125, passed: 120, failed: 2, skipped: 3, expectedFailures: 0),
-        testFailures: [TestFailure(testName: "testInvalidPassword()", targetName: "AppTests", testIdentifierString: "LoginTests/testInvalidPassword()", failureText: "XCTAssertEqual failed\nwith detail")],
+        testFailures: [TestFailure(
+            testName: "testInvalidPassword()",
+            targetName: "AppTests",
+            testIdentifierString: "LoginTests/testInvalidPassword()",
+            failureText: "XCTAssertEqual failed\nwith detail",
+            location: SourceLocation(path: "/Work/App/Tests/LoginTests.swift", line: 44)
+        )],
         resultBundlePath: "/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.xcresult",
         logPath: "/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log"
     )
@@ -120,7 +126,7 @@ struct `The report` {
             error: Sources/LoginView.swift:42:17: Cannot find 'session' in scope [App]
             warnings: 2 (pass --warnings to list them)
             tests: 120 passed, 2 failed, 3 skipped
-            failed: AppTests/LoginTests/testInvalidPassword(): XCTAssertEqual failed
+            failed: AppTests/LoginTests/testInvalidPassword(): Tests/LoginTests.swift:44: XCTAssertEqual failed
                 with detail
             result: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.xcresult
             log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
@@ -162,7 +168,7 @@ struct `The report` {
             terminationStatus: .signaled(2),
             duration: .seconds(3_725),
             logPath: "/DerivedData/build.log",
-            logTail: ["Resolve Package Graph", "** BUILD INTERRUPTED **"],
+            logExcerpt: .lastLines(["Resolve Package Graph", "** BUILD INTERRUPTED **"]),
             notices: ["xcodebuild wrote no result bundle"]
         )
         #expect(ActionReportRenderer().text(report) == """
@@ -182,7 +188,7 @@ struct `The report` {
 
         #expect(Set(object.keys) == [
             "schemaVersion", "action", "succeeded", "exitStatus", "durationSeconds", "scheme", "configuration", "destination",
-            "errors", "warningCount", "warnings", "tests", "resultBundlePath", "logPath", "logTail", "notices",
+            "errors", "warningCount", "warnings", "tests", "resultBundlePath", "logPath", "logExcerpt", "notices",
         ])
         #expect(object["schemaVersion"] as? Int == 1)
         #expect(object["action"] as? String == "test")
@@ -199,6 +205,34 @@ struct `The report` {
         #expect(tests["failed"] as? Int == 2)
         let failure = try #require((tests["failures"] as? [[String: Any]])?.first)
         #expect(failure["test"] as? String == "AppTests/LoginTests/testInvalidPassword()")
+        #expect(failure["file"] as? String == "/Work/App/Tests/LoginTests.swift")
+        #expect(failure["line"] as? Int == 44)
+        #expect(object["logExcerpt"] is NSNull)
+    }
+
+    @Test func `the error lines of the log are shown under their own heading, in text and in JSON`() throws {
+        let report = ActionReport(
+            kind: .build(forTesting: false),
+            scheme: "Nope",
+            configuration: nil,
+            destination: ResolvedDestination(specifier: .macOS(), displayName: "macOS"),
+            terminationStatus: .exited(65),
+            duration: .seconds(1),
+            logPath: "/DerivedData/build.log",
+            logExcerpt: .errorLines([#"xcodebuild: error: The workspace named "App" does not contain a scheme named "Nope"."#])
+        )
+
+        #expect(ActionReportRenderer().text(report) == #"""
+            ** BUILD FAILED ** exit 65 · 1.0s · Nope · macOS
+            errors in the log:
+              xcodebuild: error: The workspace named "App" does not contain a scheme named "Nope".
+            log: /DerivedData/build.log
+
+            """#)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(ActionReportRenderer().json(report).utf8)) as? [String: Any])
+        let excerpt = try #require(object["logExcerpt"] as? [String: Any])
+        #expect(excerpt["kind"] as? String == "errorLines")
+        #expect((excerpt["lines"] as? [String])?.count == 1)
     }
 
     @Test func `the JSON form of a build writes null for the values it doesn't have`() throws {
@@ -215,5 +249,26 @@ struct `The report` {
         #expect(object["tests"] is NSNull)
         #expect(object["configuration"] is NSNull)
         #expect(object["resultBundlePath"] is NSNull)
+    }
+}
+
+struct `Messages for errors that stop the command` {
+    @Test func `a failed xcodebuild query is described by xcodebuild's own error lines`() {
+        let error = XcodeBuildError(
+            code: .commandFailed,
+            commandLine: ["/usr/bin/xcodebuild", "-list", "-json"],
+            terminationStatus: .exited(66),
+            outputTail: [
+                "2026-11-30 11:54:26.604 xcodebuild[14202:1831938] Writing error result bundle to /var/folders/T/ResultBundle.xcresult",
+                "xcodebuild: error: The directory /tmp/empty does not contain an Xcode project, workspace or package.",
+            ]
+        )
+        #expect(FailureMessage.text(for: error) == "xcodebuild: error: The directory /tmp/empty does not contain an Xcode project, workspace or package.")
+    }
+
+    @Test func `an error without error lines is described in full`() {
+        let error = XcodeBuildError(code: .launchFailed, commandLine: ["/usr/bin/xcodebuild"], reason: "no such file")
+        #expect(FailureMessage.text(for: error) == "error: \(error)")
+        #expect(FailureMessage.text(for: AppPathError.noApplicationTarget(scheme: "Library", targets: ["Library"])) == #"error: the scheme "Library" builds no app; its targets: Library"#)
     }
 }

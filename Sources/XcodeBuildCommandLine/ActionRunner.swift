@@ -10,10 +10,22 @@ package struct ActionOutcome: Sendable, Hashable {
     /// The last lines of the log that aren't blank.
     package var logTail: [String]
 
-    package init(terminationStatus: XcodeBuildTerminationStatus, duration: Duration, logTail: [String]) {
+    /// The first lines of the log that contain `error:`.
+    package var errorLines: [String]
+
+    package init(terminationStatus: XcodeBuildTerminationStatus, duration: Duration, logTail: [String], errorLines: [String] = []) {
         self.terminationStatus = terminationStatus
         self.duration = duration
         self.logTail = logTail
+        self.errorLines = errorLines
+    }
+
+    /// The error lines when there are any, otherwise the last lines; `nil` when the log was empty.
+    package var excerpt: LogExcerpt? {
+        if !errorLines.isEmpty {
+            return .errorLines(errorLines)
+        }
+        return logTail.isEmpty ? nil : .lastLines(logTail)
     }
 }
 
@@ -23,6 +35,9 @@ package struct ActionOutcome: Sendable, Hashable {
 package struct ActionRunner: Sendable {
     /// How many lines of the log a report can show.
     package static let logTailLineCount = 30
+
+    /// How many lines with `error:` a report can show.
+    package static let errorLineCount = 20
 
     package var tool: XcodeBuildTool
     package var resultBundleReader: ResultBundleReader
@@ -34,6 +49,10 @@ package struct ActionRunner: Sendable {
     /// error for `--verbose`; `nil` to only write it to the log file.
     package var logEchoDestination: FileDescriptor?
 
+    /// Where to announce a run once its destination and log are known, such
+    /// as standard error; `nil` for no announcement.
+    package var statusDestination: FileDescriptor?
+
     /// The time a run's files are named after.
     package var currentDate: @Sendable () -> Date
 
@@ -42,12 +61,14 @@ package struct ActionRunner: Sendable {
         resultBundleReader: ResultBundleReader = ResultBundleReader(),
         temporaryDirectory: FilePath,
         logEchoDestination: FileDescriptor? = nil,
+        statusDestination: FileDescriptor? = nil,
         currentDate: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.tool = tool
         self.resultBundleReader = resultBundleReader
         self.temporaryDirectory = temporaryDirectory
         self.logEchoDestination = logEchoDestination
+        self.statusDestination = statusDestination
         self.currentDate = currentDate
     }
 
@@ -67,6 +88,7 @@ package struct ActionRunner: Sendable {
         let location = RunArtifactsLocation(derivedDataPath: request.derivedDataPath, temporaryDirectory: temporaryDirectory)
         let artifacts = try location.allocate(action: request.kind.buildAction.rawValue, at: currentDate())
         let command = request.makeBuildCommand(destination: destination.specifier, resultBundlePath: artifacts.resultBundlePath)
+        announce(request, destination: destination, logPath: artifacts.logPath)
         let outcome = try await run(command, logPath: artifacts.logPath)
         var report = ActionReport(
             kind: request.kind,
@@ -80,9 +102,23 @@ package struct ActionRunner: Sendable {
         await readResultBundle(at: artifacts.resultBundlePath, isTesting: request.kind.isTesting, into: &report)
         // Without diagnostics to explain a failure, the end of the log is the best explanation there is.
         if !report.succeeded && report.errors.isEmpty && report.testFailures.isEmpty {
-            report.logTail = outcome.logTail
+            report.logExcerpt = outcome.excerpt
         }
         return report
+    }
+
+    /// `swift-xcode-build: test App on iPhone 17 (iOS 27.0), chosen automatically; log: …`,
+    /// so that whoever waits knows which log to follow.
+    private func announce(_ request: ActionRequest, destination: ResolvedDestination, logPath: FilePath) {
+        guard let statusDestination else {
+            return
+        }
+        var line = "swift-xcode-build: \(request.kind.buildAction.rawValue) \(request.scheme) on \(destination.displayName)"
+        if destination.wasChosenAutomatically {
+            line += ", chosen automatically"
+        }
+        line += "; log: \(logPath.string)\n"
+        _ = try? statusDestination.writeAll(Array(line.utf8))
     }
 
     /// Runs xcodebuild, writing its log to a file, and returns how it ended.
@@ -100,6 +136,7 @@ package struct ActionRunner: Sendable {
         let logEchoDestination = self.logEchoDestination
         let start = ContinuousClock.now
         var logTail: [String] = []
+        var errorLines: [String] = []
         let terminationStatus: XcodeBuildTerminationStatus
         do {
             _ = try await tool.run(command) { output in
@@ -107,6 +144,9 @@ package struct ActionRunner: Sendable {
                     let bytes = Array((line.text + "\n").utf8)
                     try logFile.writeAll(bytes)
                     try logEchoDestination?.writeAll(bytes)
+                    if line.text.contains("error:") && errorLines.count < Self.errorLineCount {
+                        errorLines.append(line.text.trimmingCharacters(in: .whitespaces))
+                    }
                     // Blank lines say nothing in a report; the log file keeps them.
                     if line.text.contains(where: { !$0.isWhitespace }) {
                         logTail.append(line.text)
@@ -124,7 +164,7 @@ package struct ActionRunner: Sendable {
             }
             terminationStatus = error.terminationStatus ?? .exited(1)
         }
-        return ActionOutcome(terminationStatus: terminationStatus, duration: ContinuousClock.now - start, logTail: logTail)
+        return ActionOutcome(terminationStatus: terminationStatus, duration: ContinuousClock.now - start, logTail: logTail, errorLines: errorLines)
     }
 
     private func readResultBundle(at path: FilePath, isTesting: Bool, into report: inout ActionReport) async {
@@ -135,9 +175,9 @@ package struct ActionRunner: Sendable {
         report.resultBundlePath = path
         do {
             let results = try await resultBundleReader.buildResults(at: path)
-            report.errors = results.errors.map(ReportedIssue.init).filter { !$0.isGenericXcodebuildFailure }
-            report.warnings = results.warnings.map(ReportedIssue.init) + results.analyzerWarnings.map(ReportedIssue.init)
-            report.warningCount = results.warningCount + results.analyzerWarningCount
+            report.errors = ReportedIssue.withoutNoise(results.errors.map(ReportedIssue.init))
+            report.warnings = ReportedIssue.withoutNoise(results.warnings.map(ReportedIssue.init) + results.analyzerWarnings.map(ReportedIssue.init))
+            report.warningCount = report.warnings.count
         } catch {
             report.notices.append("the build results could not be read: \(error)")
         }
@@ -159,6 +199,10 @@ package struct ActionRunner: Sendable {
                 expectedFailures: summary.expectedFailures
             )
             report.testFailures = summary.testFailures
+            // Where each failure is comes from the test tree; without it the failures still stand.
+            if !summary.testFailures.isEmpty, let tree = try? await resultBundleReader.testTree(at: path) {
+                report.testFailures = tree.locating(summary.testFailures)
+            }
         } catch {
             // A test run that failed to build has no test results; its build errors say why.
             if report.errors.isEmpty {
