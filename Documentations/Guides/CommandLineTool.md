@@ -88,10 +88,15 @@ swift-xcode-build compare build-20261130T020000Z latest --timing --derived-data-
 
 ## 耗时：`--timing`
 
-`build`、`test`、`report`、`compare` 都接受 `--timing`。数据来自结果包的构建日志（`xcrun xcresulttool get log --type build`）：每个任务的标题、开始时间、耗时，以及命令详情里的 `(in target 'X' from project 'Y')`。不替换构建服务，也不解析 `.xcactivitylog`。
+`build`、`test`、`report`、`compare` 都接受 `--timing`。数据来自结果包的构建日志（`xcrun xcresulttool get log --type build`）：每个任务的标题、开始时间、耗时，以及命令详情里的 `(in target 'X' from project 'Y')`；关键路径另读 Swift Build 写在构建描述里的依赖图（见下文）。不替换构建服务，也不解析 `.xcactivitylog`。
 
 ```text
 timing: 1m23s building, 6m52s in 3429 tasks, 5.0× at once
+critical path: 24 targets, done 1m22s into the build; the first task started at 14.7s
+  +6.3s   SwiftSyntax600_Aggregation (swift-syntax), done at 21.0s, 59 targets wait on it
+  +17.3s  SwiftSyntaxMacros_Aggregation (swift-syntax), done at 45.0s, 49 targets wait on it
+  +6.8s   App (App), done at 1m22s
+  14 more steps, 11.8s together
 slowest targets:
   SFSymbols: 52.1s in 12 tasks, spanning 1m00s
 slowest tasks:
@@ -102,8 +107,22 @@ slowest tasks:
 - **target 按任务耗时之和排序**，附任务数和首尾跨度（从第一个任务开始到最后一个结束，包含等依赖的时间）。不属于任何 target 的任务（例如 `Build stat cache`）只算进第一行。
 - 各列前 10 个；不到 0.05 秒的不列——增量构建里这样的任务有几十个。
 - 只统计日志顶层的任务，批量编译下面逐文件的子节点不重复计。
-- 结果包里没有依赖图、关键路径和缓存命中，所以这些不报。
 - 读不到构建日志时加一行 `note: no timing: …`，不改退出状态。
+- 编译缓存的命中数不报：结果包和构建描述里都没有。
+
+### 关键路径
+
+构建实际在等的那一串 target。从最后完成的 target 出发，每一步在它的依赖里找最后完成的那个，直到再没有干过活的依赖：
+
+- **只看比它先完成的依赖**：依赖方可能只等依赖的模块，依赖的收尾任务（签名之类）比它还晚结束，那不是它在等的。
+- **没干活的依赖看穿过去**：依赖本次全是最新的，就看它的依赖。
+- **每一行**：`+N` 是这一步让构建多等的时间——它的完成时间减去链上前一步的完成时间，第一步从第一个任务开始算；`done at` 是它在构建开始后第几秒完成；`N targets wait on it` 是本次干过活的 target 里有多少直接或间接依赖它，为 0 时不写。
+- **第一行**写链有几个 target、最后一个在第几秒完成，以及第一个任务在第几秒开始——在那之前是规划（解析工程、生成构建描述），大工程能有十几秒。有的构建把规划也记成任务（`Create build description` 等），第一个任务随构建开始，这半句就不写。
+- **只列多等最久的 10 步**，按链上的先后排；不到 0.05 秒的不列；其余合成一行 `N more steps, X together`。
+- **target 按「名字 + 工程」区分**。Xcode 26 里 package 的 product target 与 library target 同名，两者合成一个。
+- **依赖图从哪来**：运行日志里有一行 `Build description path: <DD>/Build/Intermediates.noindex/XCBuildData/<signature>.xcbuilddata`，那个目录下的 `target-graph.txt` 就是 Swift Build 写的依赖图。读不到时（日志里没有这一行、目录已被 Swift Build 清掉、格式不认得）加一行 `note: no critical path: …`，其余耗时照常。
+- **在运行结束时算好、存进报告**：Swift Build 只留最近几份构建描述，事后补算可能已经读不到。`report --timing` 读存下的；存下的报告没有耗时时才现算，同样可能加那行 note。
+- `compare` 不比较关键路径。
 
 ## 报告
 
@@ -145,7 +164,8 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 | `resultBundlePath`、`logPath` | 没有结果包时 `resultBundlePath` 为 `null` |
 | `logExcerpt` | 没有时为 `null`；有时是 `{"kind": "errorLines" 或 "lastLines", "lines": [...]}`，同文本报告里的日志摘录 |
 | `signal` | 被信号终止时的信号编号，否则 `null` |
-| `timing` | 没要 `--timing` 时为 `null`；有时是 `buildSeconds`、`taskSeconds`、`taskCount`、`parallelism`、`slowestTargets`（每项 `name`、`taskSeconds`、`taskCount`、`spanSeconds`）、`slowestTasks`（每项 `title`、`target`、`seconds`），秒数保留两位小数 |
+| `timing` | 没要 `--timing` 时为 `null`；有时是 `buildSeconds`、`taskSeconds`、`taskCount`、`parallelism`、`slowestTargets`（每项 `name`、`taskSeconds`、`taskCount`、`spanSeconds`）、`slowestTasks`（每项 `title`、`target`、`seconds`）、`criticalPath`，秒数保留两位小数 |
+| `timing.criticalPath` | 读不到依赖图时为 `null`；有时是 `targetCount`、`startSeconds`（第一个任务开始）、`endSeconds`（最后一个 target 完成）、`steps`（每项 `target`、`project`、`delaySeconds`、`endSeconds`、`dependentCount`）、`omittedStepCount`、`omittedSeconds`；时间都从构建开始算 |
 | `notices` | 同文本报告里的 `note:` 行 |
 
 `schemes --output json` 打印 `name`、`kind`（`project` 或 `workspace`）、`schemes`，工程另有 `targets`、`configurations`；`app-path --output json` 打印 `{"target", "path"}` 的数组。
@@ -181,5 +201,5 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 ## 如何验证的
 
 - 单元测试用录下的 xcodebuild 与 xcresulttool 输出（Xcode 27.2 与 26.6 各一套，在 `Tests/Fixtures/Outputs/` 下），以及假的 xcodebuild / xcrun 脚本，覆盖选设备、参数渲染、产物命名与清理、日志、退出状态、报告的两种形式、`schemes` 与 `app-path`。
-- `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 时另对夹具 package 真跑三次：编译错误的位置与退出状态、swift-testing 与 XCTest 混合的失败测试、自动挑模拟器且只编一种架构。
+- `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 时另对夹具 package 真跑四次：编译错误的位置与退出状态、swift-testing 与 XCTest 混合的失败测试、自动挑模拟器且只编一种架构、`--timing` 读到构建自己的依赖图并给出关键路径。
 - 全部测试在 Xcode 27.2 与 26.6 下各跑过一遍。

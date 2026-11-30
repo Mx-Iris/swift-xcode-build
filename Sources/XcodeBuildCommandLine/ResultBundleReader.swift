@@ -252,17 +252,38 @@ package struct TestNode: Decodable, Sendable, Hashable {
 
 extension ResultBundleReader {
     /// Adds where the build spent its time to a report, from its result
-    /// bundle's build log, or a note that it can't.
+    /// bundle's build log, or a note that it can't. The critical path comes
+    /// from the target graph of the build description the run's log names.
     package func addTiming(to report: inout ActionReport) async {
         guard let resultBundlePath = report.resultBundlePath, FileManager.default.fileExists(atPath: resultBundlePath.string) else {
             report.notices.append("no timing: the run has no result bundle")
             return
         }
+        let log: BuildLog
         do {
-            report.timing = BuildTiming(log: try await buildLog(at: resultBundlePath))
+            log = try await buildLog(at: resultBundlePath)
         } catch {
             report.notices.append("no timing: the build log could not be read: \(error)")
+            return
         }
+        var targetGraph: TargetGraph?
+        // A build that stopped before any target did work has no critical path to miss.
+        if log.subsections.contains(where: { $0.targetName != nil }) {
+            do {
+                targetGraph = try Self.targetGraph(ofRunLog: report.logPath)
+            } catch {
+                report.notices.append("no critical path: \(error)")
+            }
+        }
+        report.timing = BuildTiming(log: log, targetGraph: targetGraph)
+    }
+
+    /// The target graph of the build description a run's log names.
+    private static func targetGraph(ofRunLog logPath: FilePath) throws(TargetGraphReadingError) -> TargetGraph {
+        guard let description = try TargetGraph.buildDescriptionPath(inLog: logPath) else {
+            throw TargetGraphReadingError("the run's log names no build description")
+        }
+        return try TargetGraph(contentsOf: description.appending(TargetGraph.fileName))
     }
 }
 

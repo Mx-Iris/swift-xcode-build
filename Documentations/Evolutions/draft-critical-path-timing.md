@@ -42,19 +42,19 @@
 `--timing` 的耗时一节在「最慢的 target」之前加上关键路径：
 
 ```text
-timing: 1m23.0s building, 8m34.7s in 3429 tasks, 6.2× at once
-critical path: 24 targets, done 1m22.6s into the build; the first task started at 14.7s
-  +6.3s   SwiftSyntax600_Aggregation (swift-syntax), done at 21.0s, 59 targets wait on it
-  +3.4s   SwiftSyntaxBuilder_Aggregation (swift-syntax), done at 27.3s, 52 targets wait on it
-  +17.3s  SwiftSyntaxMacros_Aggregation (swift-syntax), done at 45.0s, 49 targets wait on it
-  +2.9s   FrameworkToolboxMacros (FrameworkToolbox), done at 51.4s, 20 targets wait on it
+timing: 1m10s building, 6m46s in 3437 tasks, 5.7× at once
+critical path: 21 targets, done 1m10s into the build
+  +27.2s  SwiftSyntax509_Aggregation (swift-syntax), done at 27.2s, 59 targets wait on it
+  +7.8s   SwiftSyntax_Aggregation (swift-syntax), done at 35.0s, 58 targets wait on it
+  +1.7s   SwiftBasicFormat_Aggregation (swift-syntax), done at 36.7s, 54 targets wait on it
+  +4.9s   MacroToolbox (FrameworkToolbox), done at 43.3s, 22 targets wait on it
   …
-  +6.8s   XCOrganizer (XCOrganizer), done at 1m22.6s
-  14 more steps, 11.8s together
+  +5.8s   XCOrganizer (XCOrganizer), done at 1m10s
+  11 more steps, 5.9s together
 slowest targets: …
 ```
 
-（数字取自原型在 XCOrganizer 那次全量构建上的结果，省略了中间 5 步。）
+（实现完成后在 XCOrganizer 一次全量构建上的实际输出，省略了中间 5 步。规划时间不到 0.05 秒时，第一行不写「the first task started at …」。）
 
 - **怎么找**：从最后完成的 target 出发，每一步在它的依赖里找最后完成的那个；依赖本次没干活（全是最新的），就看穿它，去看它的依赖。直到再没有干过活的依赖为止。得到的是这次构建**实际**在等的那一串，不是图上理论最长的路。
 - **每一步写什么**：`+N` 是它把构建拖后了多少——它的完成时间减去链上前一步的完成时间（第一步减第一个任务的开始，规划时间不算在它头上）；`done at` 是它在构建开始后第几秒完成；`N targets wait on it` 是本次干过活的 target 里有多少直接或间接依赖它，为 0 时不写。
@@ -198,7 +198,7 @@ extension BuildTiming {
 **文本**：在 `timing:` 那行之后、`slowest targets:` 之前：
 
 ```text
-critical path: <targetCount> targets, done <endSeconds> into the build; the first task started at <startSeconds>
+critical path: <targetCount> targets, done <endSeconds> into the build[; the first task started at <startSeconds>]
   +<delay>  <target> (<project>), done at <endSeconds>[, <dependentCount> targets wait on it]
   <omittedStepCount> more steps, <omittedSeconds> together
 ```
@@ -220,7 +220,7 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
 }
 ```
 
-秒数照现有 `Timing` 的做法保留一位小数。没有图时为 `null`。
+秒数照现有 `Timing` 的做法保留两位小数。没有图时为 `null`。
 
 ## 替代方案考量
 
@@ -279,12 +279,12 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
    - 行为：`targets missing from the graph take no part`
    - 行为：`without a graph there is no critical path and the rest of the timing stands`
 
-3. **接进报告、存档与文档** —— 改动地图第 7–14 行
-   - 行为：`--timing reads the target graph the run's log names`
-   - 行为：`a target graph that can't be found leaves the critical path out and says so`
-   - 行为：`the critical path is listed after the timing line`
+3. **接进报告、存档与文档**（已完成）—— 改动地图第 7–14 行
+   - 行为：`--timing adds where the build spent its time, with the critical path from the target graph the run's log names`
+   - 行为：`a target graph that can't be found leaves the critical path out and says so`（日志里没有路径、目录已不在）
+   - 行为：`the critical path is listed after the timing line`（规划时间不到 0.05 秒时第一行不写它）
    - 行为：`a saved report keeps its critical path`
-   - 行为：`realMacOSBuildReportsCriticalPath`（`SWIFT_XCODE_BUILD_TESTS_BUILD=1`）
+   - 行为：`--timing finds the critical path through the build's own target graph`（`SWIFT_XCODE_BUILD_TESTS_BUILD=1`）
    - 全部测试在 Xcode 27.2 与 26.6 下各跑一遍；在 XCOrganizer 的全量构建上实测一次，对照原型的结果。
 
 **收尾时必须判断两件事**（判断结果写进决策日志，不允许沉默跳过）：
@@ -304,3 +304,7 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
 | 2026-11-30 | 丢掉「依赖自己」的边 | Xcode 26.6 里 package 的 product target 与 library target 同名同工程（都叫 `MinimalLibrary`），图里出现自己依赖自己；构建日志也分不出这两个，只能合成一个 target，自环丢掉 |
 | 2026-11-30 | 只看不晚于当前 target 完成的依赖 | 依赖方可能只等依赖的模块，依赖的收尾任务（签名之类）比它还晚结束；不加这条，往回找会走到晚于它完成的依赖，「多等了几秒」算成负数 |
 | 2026-11-30 | `targetGraph` 参数给默认值 `nil` | 原有不需要关键路径的调用点不用改 |
+| 2026-11-30 | 构建日志里没有任何 target 的任务时不找图 | 构建在任何 target 干活之前就停了，没有关键路径可言，不加那行 note |
+| 2026-11-30 | 规划时间不到 0.05 秒时第一行不写它 | 实测 XCOrganizer 的全量构建把规划也记成任务（`Create build description`、`Compute target dependency graph`），第一个任务随构建开始，「started at 0.0s」是废话 |
+| 2026-11-30 | 更正：JSON 秒数保留两位小数 | 提案原写一位，现有 `Timing` 实际保留两位（`rounded` 取百分之一秒），关键路径照它 |
+| 2026-11-30 | 实现完成，待用户看过后收尾 | Xcode 27.2 与 26.6 下全部 206 个测试通过，都含 `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 的真实构建（之后只改了输出格式，又在两个版本下各跑了一遍单元测试）。在 XCOrganizer 上清掉 `Build/` 全量构建一次：1 分 10 秒、3437 个任务，关键路径 21 个 target，与原型的形状一致（swift-syntax → FrameworkToolbox → UIFoundation → XCOrganizer），单步最久的是 `SwiftSyntax509_Aggregation` 27.2 秒。文档：使用指南加「关键路径」一节与 JSON 字段，实现说明加第 14 条，术语表登记「关键路径」，README 的 `--timing` 一条同步；不另写新文章 |

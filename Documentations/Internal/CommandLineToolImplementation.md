@@ -1,6 +1,6 @@
 # 命令行工具 swift-xcode-build：实现说明
 
-> 配套提案见 [命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口](../Evolutions/0002-command-line-tool.md)；调用方契约见[使用指南](../Guides/CommandLineTool.md)。
+> 配套提案见 [命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口](../Evolutions/0002-command-line-tool.md)，关键路径（第 14 条）见 [`--timing` 加上关键路径](../Evolutions/draft-critical-path-timing.md)；调用方契约见[使用指南](../Guides/CommandLineTool.md)。
 > 本文记录**实际落地的实现**、读结果包时踩到的坑与已知降级，面向维护者。
 > 文中 xcodebuild 与 xcresulttool 的行为都在 Xcode 27.2 和 Xcode 26.6 上实测过。
 
@@ -78,6 +78,21 @@ test 动作在编译阶段就失败时，`test-results summary` 照样给出全�
 
 Swift 6.2（Xcode 26.6）编译类型化 throws 的 `catch … where …` 时编译器崩溃。`ActionRunner` 改成先 `catch` 再 `guard error.code == .commandFailed else { throw error }`，两个版本都能编。
 
+### 14. 关键路径：依赖图读构建描述里的文本，按完成时间往回找
+
+**依赖图不在构建服务的协议里，在磁盘上。** 普通构建时 `SWBBuildService` 不发依赖图，`DependencyGraphResponse` 只回应客户端主动发的请求，所以在 xcodebuild 与构建服务之间插转发程序（`SWBBUILDSERVICE_PATH`）也拿不到。但 Swift Build 生成构建描述时把它写成文本 `<DD>/Build/Intermediates.noindex/XCBuildData/<signature>.xcbuilddata/target-graph.txt`（swift-build 的 `BuildDescription.targetGraphPath`，内容来自 `TargetDependencyResolver.dependencyGraphDiagnostic`），xcodebuild 每次构建都在日志里印一行 `Build description path: …`，构建描述被复用时也印。`TargetGraph` 读这两样。
+
+- **格式**：首行 `Target dependency graph (N targets)`；每个 target 一行 `Target 'X' in project 'Y'`，可能带 ` (no dependencies)` 等后缀；它的依赖各一行，以 `➜ ` 开头，里面第一个 `target 'Z' in project 'W'` 就是依赖（Explicit、Implicit via file / via options、transitive 几种都是）。文件末尾可能没有换行。
+- **同名合并、自环丢掉**：同一个 target 为两个平台各配置一次时会列两遍，依赖合并。Xcode 26 里 package 的 product target 与 library target 同名同工程，图里出现「自己依赖自己」；构建日志也分不出这两个，只能合成一个 identity，自环丢掉。
+- **旧构建描述会被清**：Swift Build 只留最近几份（`prior-build-descriptions.txt`），实测当天早些时候那次运行的目录已经没了。所以关键路径在运行结束时算好、存进报告；`report --timing` 只在存下的报告没有耗时时才现算。
+
+**按完成时间往回找，不求图上最长路径。** Swift Build 让依赖方提前开工（扫描依赖、生成辅助文件），一个 target 的首个任务往往在它的依赖完成前很久就开始：XCOrganizer 的 `FrameworkToolbox` 在第一个任务开始后 0.8 秒开工、38.5 秒后才完成，大部分时间在等宏。把跨度相加会比整个构建还长，读不出构建实际在等谁。所以每个 target 只取「完成时间」（最后一个顶层任务结束），从最后完成的往回，每一步取依赖里最后完成的那个：
+
+- **只看不晚于当前 target 完成的依赖**：依赖方可能只等依赖的模块，依赖的收尾任务（签名之类）比它还晚结束；不加这条，`+N` 会算成负数。
+- **没干活的依赖看穿过去**；不在图里的 target（XCOrganizer 那次有一个 `OSToolboxdynamic-product`）不参加。
+- **规划时间单独写**：构建日志根节点的 `startTime` 到第一个任务之间是规划，XCOrganizer 的全量构建有 14.7 秒。第一步从第一个任务算起，免得把规划记在某个 target 头上。
+- **依赖它的 target 数**（`dependentCount`）代替 Tuist 文章里的「耗时 × 依赖数」瓶颈分：那个分数同样建立在跨度上。
+
 ## 模块结构
 
 ```text
@@ -91,7 +106,8 @@ Sources/
 │   ├── ResultBundleReader.swift                    xcresulttool: build results, test summary, test tree, build log
 │   ├── SourceLocation.swift                        sourceURL → file:line:column
 │   ├── ActionReport.swift                          report, noise filter, text and JSON, saved JSON
-│   ├── BuildTiming.swift                           --timing
+│   ├── BuildTiming.swift                           --timing, including the critical path
+│   ├── TargetGraph.swift                           target-graph.txt of a build description
 │   ├── RunComparison.swift                         report and compare over saved reports
 │   ├── ProjectQueries.swift                        schemes and app-path
 │   └── FailureMessage.swift                        error lines of a failed query
@@ -114,12 +130,13 @@ Sources/
 
 ## 验证
 
-- Xcode 27.2 与 26.6 下全部 183 个测试通过；27.2 下含 `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 的真实构建与测试。结果包解码用两个版本录的夹具（`Tests/Fixtures/Outputs/Xcode-27.2`、`Xcode-26.6`）。
-- 真实工程上实测过：一个 macOS app 的构建与 `app-path`，一个库的 iOS 模拟器构建与 914 个测试（与原始日志逐个核对一致），副本里制造的编译错误与失败测试，写错的 scheme，`--timing`、`report`、`compare`。与 XcodeBuildMCP 编同一工程，编译任务数相同。
+- Xcode 27.2 与 26.6 下全部 206 个测试通过，两个版本都含 `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 的真实构建与测试。结果包解码用两个版本录的夹具（`Tests/Fixtures/Outputs/Xcode-27.2`、`Xcode-26.6`）。
+- 真实工程上实测过：一个 macOS app 的构建与 `app-path`，一个库的 iOS 模拟器构建与 914 个测试（与原始日志逐个核对一致），副本里制造的编译错误与失败测试，写错的 scheme，`--timing`、`report`、`compare`；关键路径在 XCOrganizer 的全量构建上实测（3437 个任务，链长 21 个 target）。与 XcodeBuildMCP 编同一工程，编译任务数相同。
 
 ## 已知降级
 
-- 依赖图、关键路径、缓存命中率不做：结果包里没有，只有构建服务的内部协议里有。
+- 编译缓存命中率不做：结果包和构建描述里都没有，只有构建服务的协议里有（`BuildOperationEnded` 的 `metrics`）。
+- 关键路径的 target 按「名字 + 工程」区分，Xcode 26 里同名的 product 与 library target 合成一个；名字里带 `' in project '` 的 target 会读错。
 - 失败测试的位置按顺序对应，摘要与测试树的失败数不一致时，多出来的那几条没有位置。
 - 这些规则之前存下的报告可能还带 `0.0s` 的耗时条目，`compare --timing` 会把它们当成一个 target 列出来。
 - 不经构建槽位转发：报错路径映射回 worktree 不在本次范围。

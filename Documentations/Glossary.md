@@ -59,6 +59,14 @@ xcodebuild 用 `-resultBundlePath` 写出的 `.xcresult` 目录，装着一次�
 - **不要混淆**：xcodebuild 失败时自己往 `$TMPDIR` 写的 `ResultBundle_<日期>.xcresult`；那份只有一条占位错误。
 - **延伸阅读**：[命令行工具使用指南](Guides/CommandLineTool.md)
 
+### 关键路径（critical path）
+
+一次构建实际在等的那一串 target：从最后完成的 target 往回，每一步取它的依赖里最后完成的那个（只看比它先完成的，没干活的依赖看穿过去）。不是依赖图上理论最长的路径。`--timing` 列出其中让构建多等最久的几步。
+
+- **主要出现在**：`Sources/XcodeBuildCommandLine/BuildTiming.swift`（`BuildTiming.CriticalPath`）、`Sources/XcodeBuildCommandLine/TargetGraph.swift`
+- **不要混淆**：「最慢的 target」——按任务耗时之和排序，与是否拖住构建无关。
+- **延伸阅读**：[命令行工具使用指南](Guides/CommandLineTool.md)
+
 ### 运行产物目录
 
 命令行工具存放结果包和完整日志的目录：`<产物目录>/Logs/swift-xcode-build`，没给 `--derived-data-path` 时是 `$TMPDIR/swift-xcode-build`。每次运行的三个文件以动作加 UTC 时间命名（`test-20261130T021500Z.xcresult`、`.log`，以及存下的报告 `.json`），目录只留最近 10 次。`report` 与 `compare` 用 `latest`、`latest~N`、运行名或文件路径指认其中一次。

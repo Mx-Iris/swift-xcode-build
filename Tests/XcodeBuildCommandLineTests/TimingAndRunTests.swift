@@ -66,14 +66,47 @@ struct `Build timing` {
         #expect(timing.slowestTasks.map(\.title) == ["Compiling Heavy.swift", "Compiling A.swift, B.swift", "Build stat cache", "Link Wide"])
     }
 
-    @Test func `--timing adds where the build spent its time to the run's report`() async throws {
-        let run = try FakeRun(exitStatus: 0, buildResults: .recorded("build-results-test-action.json"), buildLog: .recorded("log-build.json"))
+    @Test func `--timing adds where the build spent its time, with the critical path from the target graph the run's log names`() async throws {
+        let description = try TemporaryDirectory()
+        defer { description.remove() }
+        try FileManager.default.copyItem(
+            atPath: Fixtures.outputPath("target-graph.txt", recordedWith: "Xcode-27.2").string,
+            toPath: description.path.appending(TargetGraph.fileName).string
+        )
+        let run = try FakeRun(
+            exitStatus: 0,
+            extraScript: "echo 'Build description path: \(description.path.string)'",
+            buildResults: .recorded("build-results-test-action.json"),
+            buildLog: .recorded("log-build.json")
+        )
         defer { run.remove() }
 
         let report = try await run.perform(.build(forTesting: false), readsTiming: true)
 
         #expect(report.timing?.taskCount == 49)
+        #expect(report.timing?.criticalPath?.steps.map(\.target) == [TargetIdentity(name: "MinimalLibrary", projectName: "MinimalPackage")])
         #expect(report.notices.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("", "no critical path: the run's log names no build description"),
+        ("echo 'Build description path: /Gone/0123.xcbuilddata'", "no critical path: /Gone/0123.xcbuilddata/target-graph.txt is not there"),
+    ])
+    func `a target graph that can't be found leaves the critical path out and says so`(extraScript: String, notice: String) async throws {
+        let run = try FakeRun(
+            exitStatus: 0,
+            extraScript: extraScript,
+            buildResults: .recorded("build-results-test-action.json"),
+            buildLog: .recorded("log-build.json")
+        )
+        defer { run.remove() }
+
+        let report = try await run.perform(.build(forTesting: false), readsTiming: true)
+
+        #expect(report.timing?.taskCount == 49, "the rest of the timing stands")
+        #expect(report.timing?.criticalPath == nil)
+        #expect(report.notices.count == 1)
+        #expect(report.notices.first?.hasPrefix(notice) == true, "\(report.notices)")
     }
 
     @Test func `a build log that can't be read leaves the timing out and says so`() async throws {
@@ -140,6 +173,40 @@ struct `Build timing` {
 
             """)
     }
+
+    @Test func `the critical path is listed after the timing line`() {
+        let step = { (name: String, delay: Double, end: Double, dependents: Int) in
+            BuildTiming.CriticalPathStep(target: TargetIdentity(name: name, projectName: "App"), delaySeconds: delay, endSeconds: end, dependentCount: dependents)
+        }
+        let timing = BuildTiming(
+            buildSeconds: 83,
+            taskSeconds: 412.3,
+            taskCount: 3429,
+            slowestTargets: [],
+            slowestTasks: [],
+            criticalPath: BuildTiming.CriticalPath(
+                targetCount: 4,
+                startSeconds: 14.7,
+                endSeconds: 82.6,
+                steps: [step("Macros", 17.3, 45, 49), step("Core", 6.3, 51.3, 1), step("App", 6.8, 82.6, 0)],
+                omittedStepCount: 1,
+                omittedSeconds: 1.2
+            )
+        )
+
+        #expect(ActionReportRenderer.timingLines(timing) == [
+            "timing: 1m23s building, 6m52s in 3429 tasks, 5.0× at once",
+            "critical path: 4 targets, done 1m22s into the build; the first task started at 14.7s",
+            "  +17.3s  Macros (App), done at 45.0s, 49 targets wait on it",
+            "  +6.3s   Core (App), done at 51.3s, 1 target waits on it",
+            "  +6.8s   App (App), done at 1m22s",
+            "  1 more step, 1.2s together",
+        ])
+        var startingAtOnce = timing
+        startingAtOnce.criticalPath?.startSeconds = 0.01
+        #expect(ActionReportRenderer.timingLines(startingAtOnce)[1] == "critical path: 4 targets, done 1m22s into the build",
+                "a first task that starts with the build isn't worth a mention")
+    }
 }
 
 struct `Saved runs` {
@@ -165,6 +232,37 @@ struct `Saved runs` {
         #expect(saved.testFailures.map(\.location) == report.testFailures.map(\.location))
         #expect(saved.resultBundlePath == report.resultBundlePath)
         #expect(saved.logPath == report.logPath)
+    }
+
+    @Test func `a saved report keeps its critical path`() async throws {
+        let description = try TemporaryDirectory()
+        defer { description.remove() }
+        try FileManager.default.copyItem(
+            atPath: Fixtures.outputPath("target-graph.txt", recordedWith: "Xcode-27.2").string,
+            toPath: description.path.appending(TargetGraph.fileName).string
+        )
+        let run = try FakeRun(
+            exitStatus: 0,
+            extraScript: "echo 'Build description path: \(description.path.string)'",
+            buildResults: .recorded("build-results-test-action.json"),
+            buildLog: .recorded("log-build.json")
+        )
+        defer { run.remove() }
+        let report = try await run.perform(.build(forTesting: false), readsTiming: true)
+        description.remove()
+
+        let saved = try await SavedReports(location: run.location).report("latest", readsTiming: true)
+
+        let criticalPath = try #require(report.timing?.criticalPath)
+        #expect(saved.timing?.criticalPath?.steps.map(\.target) == criticalPath.steps.map(\.target))
+        #expect(saved.timing?.criticalPath?.targetCount == criticalPath.targetCount)
+        #expect(saved.notices == report.notices, "the saved critical path is used; the graph, since removed, isn't read again")
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(ActionReportRenderer().json(saved).utf8)) as? [String: Any])
+        let timing = try #require(object["timing"] as? [String: Any])
+        let path = try #require(timing["criticalPath"] as? [String: Any])
+        #expect(Set(path.keys) == ["targetCount", "startSeconds", "endSeconds", "steps", "omittedStepCount", "omittedSeconds"])
+        let firstStep = try #require((path["steps"] as? [[String: Any]])?.first)
+        #expect(Set(firstStep.keys) == ["target", "project", "delaySeconds", "endSeconds", "dependentCount"])
     }
 
     @Test func `a run ended by a signal reads back as interrupted`() async throws {

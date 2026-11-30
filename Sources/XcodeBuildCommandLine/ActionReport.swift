@@ -252,11 +252,14 @@ package struct ActionReportRenderer: Sendable {
     }
 
     /// The timing section of a text report.
-    static func timingLines(_ timing: BuildTiming) -> [String] {
+    package static func timingLines(_ timing: BuildTiming) -> [String] {
         var lines = [
             "timing: \(describe(seconds: timing.buildSeconds)) building, \(describe(seconds: timing.taskSeconds)) in \(timing.taskCount) tasks, "
                 + "\(oneDecimal(timing.parallelism))× at once",
         ]
+        if let criticalPath = timing.criticalPath {
+            lines += criticalPathLines(criticalPath)
+        }
         if !timing.slowestTargets.isEmpty {
             lines.append("slowest targets:")
             lines += timing.slowestTargets.map {
@@ -270,6 +273,37 @@ package struct ActionReportRenderer: Sendable {
             }
         }
         return lines
+    }
+
+    /// The critical path lines of the timing section: the steps that held the
+    /// build up longest, each with what it added, when it finished, and how
+    /// many targets wait on it.
+    static func criticalPathLines(_ criticalPath: BuildTiming.CriticalPath) -> [String] {
+        var firstLine = "critical path: \(count(criticalPath.targetCount, "target", "targets")), done \(describe(seconds: criticalPath.endSeconds)) into the build"
+        // Planning is a task of its own in some builds; then the first task starts with the build.
+        if criticalPath.startSeconds >= BuildTiming.listedMinimumSeconds {
+            firstLine += "; the first task started at \(describe(seconds: criticalPath.startSeconds))"
+        }
+        var lines = [firstLine]
+        let delays = criticalPath.steps.map { "+" + describe(seconds: $0.delaySeconds) }
+        let delayWidth = delays.map(\.count).max() ?? 0
+        for (step, delay) in zip(criticalPath.steps, delays) {
+            var line = "  " + delay + String(repeating: " ", count: delayWidth - delay.count)
+                + "  \(step.target), done at \(describe(seconds: step.endSeconds))"
+            if step.dependentCount > 0 {
+                line += ", \(count(step.dependentCount, "target waits", "targets wait")) on it"
+            }
+            lines.append(line)
+        }
+        if criticalPath.omittedStepCount > 0 {
+            lines.append("  \(count(criticalPath.omittedStepCount, "more step", "more steps")), \(describe(seconds: criticalPath.omittedSeconds)) together")
+        }
+        return lines
+    }
+
+    /// `1 target`, `2 targets`.
+    private static func count(_ number: Int, _ singular: String, _ plural: String) -> String {
+        "\(number) \(number == 1 ? singular : plural)"
     }
 
     static func describe(seconds: Double) -> String {
@@ -483,12 +517,92 @@ struct ActionReportJSON: Codable {
             }
         }
 
+        struct CriticalPath: Codable {
+            struct Step: Codable {
+                var target: String
+                var project: String
+                var delaySeconds: Double
+                var endSeconds: Double
+                var dependentCount: Int
+            }
+
+            var targetCount: Int
+            var startSeconds: Double
+            var endSeconds: Double
+            var steps: [Step]
+            var omittedStepCount: Int
+            var omittedSeconds: Double
+
+            init(_ criticalPath: BuildTiming.CriticalPath) {
+                targetCount = criticalPath.targetCount
+                startSeconds = Timing.rounded(criticalPath.startSeconds)
+                endSeconds = Timing.rounded(criticalPath.endSeconds)
+                steps = criticalPath.steps.map {
+                    Step(
+                        target: $0.target.name,
+                        project: $0.target.projectName,
+                        delaySeconds: Timing.rounded($0.delaySeconds),
+                        endSeconds: Timing.rounded($0.endSeconds),
+                        dependentCount: $0.dependentCount
+                    )
+                }
+                omittedStepCount = criticalPath.omittedStepCount
+                omittedSeconds = Timing.rounded(criticalPath.omittedSeconds)
+            }
+
+            var buildCriticalPath: BuildTiming.CriticalPath {
+                BuildTiming.CriticalPath(
+                    targetCount: targetCount,
+                    startSeconds: startSeconds,
+                    endSeconds: endSeconds,
+                    steps: steps.map {
+                        BuildTiming.CriticalPathStep(
+                            target: TargetIdentity(name: $0.target, projectName: $0.project),
+                            delaySeconds: $0.delaySeconds,
+                            endSeconds: $0.endSeconds,
+                            dependentCount: $0.dependentCount
+                        )
+                    },
+                    omittedStepCount: omittedStepCount,
+                    omittedSeconds: omittedSeconds
+                )
+            }
+        }
+
         var buildSeconds: Double
         var taskSeconds: Double
         var taskCount: Int
         var parallelism: Double
         var slowestTargets: [Target]
         var slowestTasks: [Task]
+        /// `null` without a target graph; missing from reports saved before there was one.
+        var criticalPath: CriticalPath?
+
+        private enum CodingKeys: String, CodingKey {
+            case buildSeconds, taskSeconds, taskCount, parallelism, slowestTargets, slowestTasks, criticalPath
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            buildSeconds = try container.decode(Double.self, forKey: .buildSeconds)
+            taskSeconds = try container.decode(Double.self, forKey: .taskSeconds)
+            taskCount = try container.decode(Int.self, forKey: .taskCount)
+            parallelism = try container.decode(Double.self, forKey: .parallelism)
+            slowestTargets = try container.decode([Target].self, forKey: .slowestTargets)
+            slowestTasks = try container.decode([Task].self, forKey: .slowestTasks)
+            criticalPath = try container.decodeIfPresent(CriticalPath.self, forKey: .criticalPath)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(buildSeconds, forKey: .buildSeconds)
+            try container.encode(taskSeconds, forKey: .taskSeconds)
+            try container.encode(taskCount, forKey: .taskCount)
+            try container.encode(parallelism, forKey: .parallelism)
+            try container.encode(slowestTargets, forKey: .slowestTargets)
+            try container.encode(slowestTasks, forKey: .slowestTasks)
+            try container.encode(criticalPath, forKey: .criticalPath)
+        }
 
         init(_ timing: BuildTiming) {
             buildSeconds = Self.rounded(timing.buildSeconds)
@@ -499,6 +613,7 @@ struct ActionReportJSON: Codable {
                 Target(name: $0.name, taskSeconds: Self.rounded($0.taskSeconds), taskCount: $0.taskCount, spanSeconds: Self.rounded($0.spanSeconds))
             }
             slowestTasks = timing.slowestTasks.map { Task(title: $0.title, target: $0.targetName, seconds: Self.rounded($0.seconds)) }
+            criticalPath = timing.criticalPath.map(CriticalPath.init)
         }
 
         var buildTiming: BuildTiming {
@@ -509,7 +624,8 @@ struct ActionReportJSON: Codable {
                 slowestTargets: slowestTargets.map {
                     BuildTiming.Target(name: $0.name, taskSeconds: $0.taskSeconds, taskCount: $0.taskCount, spanSeconds: $0.spanSeconds)
                 },
-                slowestTasks: slowestTasks.map { BuildTiming.Task(title: $0.title, targetName: $0.target, seconds: $0.seconds) }
+                slowestTasks: slowestTasks.map { BuildTiming.Task(title: $0.title, targetName: $0.target, seconds: $0.seconds) },
+                criticalPath: criticalPath?.buildCriticalPath
             )
         }
 

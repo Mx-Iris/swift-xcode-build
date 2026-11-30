@@ -69,6 +69,19 @@ struct `Real builds and tests` {
         let log = try String(contentsOfFile: report.logPath.string, encoding: .utf8)
         #expect(!log.contains("x86_64-apple-ios"), "a concrete simulator builds only its own architecture")
     }
+
+    @Test func `--timing finds the critical path through the build's own target graph`() async throws {
+        let package = try PackageCopy()
+        defer { package.remove() }
+
+        let report = try await package.perform(.build(forTesting: false), derivedData: "command-line-timing", readsTiming: true)
+
+        #expect(report.succeeded)
+        #expect(report.notices.isEmpty, "\(report.notices)")
+        let criticalPath = try #require(report.timing?.criticalPath)
+        #expect(criticalPath.steps.last?.target.name.hasPrefix("MinimalLibrary") == true)
+        #expect(criticalPath.steps.last?.target.projectName == "MinimalPackage")
+    }
 }
 
 /// A copy of the fixture package in the temporary directory, for one test to change.
@@ -89,9 +102,10 @@ struct PackageCopy {
     func perform(
         _ kind: ActionKind,
         destination: DestinationRequest = DestinationRequest(),
-        derivedData: String
+        derivedData: String,
+        readsTiming: Bool = false
     ) async throws -> ActionReport {
-        let runner = ActionRunner(tool: RealXcodeBuild.tool(in: path), temporaryDirectory: directory.path)
+        let runner = ActionRunner(tool: RealXcodeBuild.tool(in: path), temporaryDirectory: directory.path, readsTiming: readsTiming)
         let request = ActionRequest(
             kind: kind,
             scheme: "MinimalPackage",

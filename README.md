@@ -183,7 +183,7 @@ log: build/DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 - Each run keeps its result bundle and its whole log under `<derived data>/Logs/swift-xcode-build`, the newest 10 runs.
 - `--output json` prints the same report as JSON; `--warnings` lists every warning; `--verbose` also writes the log to standard error.
 - Arguments after `--` go to xcodebuild last and unchanged.
-- `--timing` adds where the build spent its time: the targets and tasks that took longest, read from the result bundle's build log.
+- `--timing` adds where the build spent its time: the critical path, the chain of targets the build waited on, read from the target graph Swift Build writes into derived data, and the targets and tasks that took longest, read from the result bundle's build log.
 - Each run also saves its report, so `swift-xcode-build report latest --warnings` prints it again without building, and `swift-xcode-build compare` shows what changed since the previous run of the same action and scheme: fixed and new errors, new and gone warnings, tests that started or stopped failing, and with `--timing` the time of each target.
 
 Install it with `swift build -c release --product swift-xcode-build` and put `.build/release/swift-xcode-build` on your `PATH`, or double-click `Install swift-xcode-build.command`, which links it into `~/.local/bin`.
