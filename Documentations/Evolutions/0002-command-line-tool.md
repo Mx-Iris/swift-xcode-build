@@ -535,7 +535,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`installCommandLinksExecutableIntoLocalBin`（安装脚本已写好，按「自己写的脚本先给用户看」的规则未运行，留到第 7 步与用户确认后再跑）
    - 全部测试在 Xcode 27.2 与 26.6 下各跑一遍（26.6 设 `DEVELOPER_DIR`，scratch 目录另开）。
 
-7. **切换 agent 工具链（仓库外，后续项）** —— 改动地图里所有 iCloud 与三台机器的行；改全局指令前先读 `maintain-agent-config` skill。用户选择先收尾、再切换：本提案落地时这一步还没做，动手前再与用户确认一次；做完在决策日志里补一行
+7. **切换 agent 工具链（仓库外，2026-11-30 完成；MacBook 待补）** —— 改动地图里所有 iCloud 与三台机器的行；改全局指令前先读 `maintain-agent-config` skill。用户选择先收尾、再切换；收尾后用户试用并同意替换，同时要求去掉 xcsift，范围与偏离见决策日志
    - 行为：`queuedBuildAppendsJobsToSwiftXcodeBuildBuild`
    - 行为：`queuedBuildAppendsParallelTestingWorkersToTest`
    - 行为：`queuedBuildKeepsExplicitJobs`
@@ -543,7 +543,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`hookAllowsSwiftXcodeBuildSchemesAndAppPath`
    - 行为：`queuedBuildRefusesRemoteOnlyProjectOnCompanyMachine`
    - 行为：`renderedInstructionsPassCheck`
-   - 三台机器 `swift-xcode-build --version` 可用之后，才卸载 XcodeBuildMCP。
+   - 三台机器 `swift-xcode-build --version` 可用之后，才卸载 XcodeBuildMCP。实际：公司那台与 Ultra 装好后卸载；MacBook 当天连不上，安装与卸载留待它上线。
 
 8. **耗时分析、回看与对比**（已完成，2026-11-30 追加）—— 改动地图里标 8 的行
    - 行为：`a recorded build log gives the build time, the slowest targets, and the slowest tasks`（27.2 与 26.6）
@@ -588,3 +588,4 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 第二批实现完成 | 在 FrameworkToolbox 上实测后又改了三处：不到 0.05 秒的任务与 target 不列（增量构建里全是 `0.0s`）；`1 task` 的单复数；`compare` 不给较早的那次时，找同动作、同 scheme 的上一次，而不是简单的 `latest~1`（否则会拿 build 去比 test）。Xcode 27.2 与 26.6 下全部测试通过 |
 | 2026-11-30 | Implemented，编号 0002 | 实现合进 `main`；落地前在 Xcode 27.2 与 26.6 下重跑全部测试，都通过。第 7 步（仓库外的工具链切换）列为后续项：用户选择先收尾、再切换，动手前再确认一次。文档：使用指南已随代码同步；第 4 步踩到的结果包读取的坑（行列号从 0 开始、两个 Xcode 版本给失败测试位置的方式不同、构建前失败只有占位错误），连同去噪、耗时、存下的报告与对比的规则，另写成[实现说明](../Internal/CommandLineToolImplementation.md)；术语表的「运行产物目录」补上存下的报告和指认一次运行的写法，没有别的新术语 |
 | 2026-11-30 | 后续：关键路径由 [0003](0003-critical-path-timing.md) 实现 | 第二批时判断「依赖图只有构建服务的协议里有」不对：Swift Build 每次构建都把它写进构建描述目录的 `target-graph.txt` |
+| 2026-11-30 | 第 7 步：切换工具链 | 用户试用后同意替换，并要求同时去掉 xcsift。回归实测（macOS、通用 iOS 真机、自动挑模拟器的构建，build-for-testing 加只跑部分测试，各查询与出错情况）没发现工具的问题。`queued-build` 改认 `swift-xcode-build build|test`：受限机器上自动补 `--jobs` 与 `--parallel-testing-workers`（插在 `--` 之前），hook 拦不加前缀的 build 与 test，公司那台照样拒绝大工程。全局指令与 `xcode-build-and-test`（改成两级工具，新增 `references/swift-xcode-build-cli.md`）、`scaffold-apple-app`、`diagnose-bug`、`write-tests`、`maintain-agent-config`、`tart-macos-xcode-vm` 都已改；公司那台与 Ultra 装好并经 ssh 实测，删掉本地 `xcodebuildmcp-cli` skill，卸载 XcodeBuildMCP 与它的 tap。偏离：Claude 的 `mirror-config.sh` 保留 `EXCLUDED` 里那一项，清空它会让开着 `set -u` 的 hook 在 bash 3.2 下展开空数组时报错；swift-xcode-build 不走构建槽位，白名单工程要增量照旧写 `queued-build xcodebuild`。超出原方案、经用户同意的：Personal 与 Org 下 25 个仓库的 agent 指令文件换成新写法并推送（3 个仓库的指令文件有别人未提交的改动，跳过），FormMaster 的构建规则文档在本地提交、推送待用户决定，Fork 下的不改。xcsift 等跳过的那几份改完再卸；MacBook 当天连不上，安装与卸载待补 |
