@@ -100,12 +100,19 @@ package struct ActionRequest: Sendable, Hashable {
     }
 
     /// The xcodebuild command for this run.
+    ///
+    /// It skips the validation of package plugins and macros: a build that
+    /// nobody watches can't answer Xcode's "trust and enable" prompt, so an
+    /// untrusted macro in a dependency would otherwise fail it. Only machines
+    /// whose Xcode defaults already skip the validation would build.
     package func makeBuildCommand(destination: DestinationSpecifier, resultBundlePath: FilePath) -> BuildCommand {
         var command = BuildCommand(actions: [kind.buildAction], container: container, scheme: scheme)
         command.configuration = configuration
         command.destinations = [destination]
         command.derivedDataPath = derivedDataPath
         command.resultBundlePath = resultBundlePath
+        command.packageResolution.skipPackagePluginValidation = true
+        command.packageResolution.skipMacroValidation = true
         command.jobs = jobCount
         command.testing.maximumParallelTestingWorkers = parallelTestingWorkerCount
         command.testing.onlyTesting = onlyTesting

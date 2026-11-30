@@ -36,6 +36,8 @@ swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-
 | `schemes` | 列出 scheme；工程另列 target 和 configuration | `--derived-data-path` |
 | `app-path` | 打印构建出的 app 在哪 | 与 `build` 相同的工程、平台、configuration、产物目录选项 |
 
+`build` 和 `test` 总是带上 `-skipPackagePluginValidation` 和 `-skipMacroValidation`：没人值守的构建回答不了 Xcode「信任并启用」的提示，依赖包里没被信任过的宏会让构建直接失败。只有 Xcode 默认设置里已经关了校验的机器（`IDESkipMacroFingerprintValidation`）不带也能编过，工具不依赖这一点。
+
 `build` 和 `test` 共有：`--scheme`（必填）、`--configuration`（不给就用 scheme 的）、`--derived-data-path`、`--jobs`、`--warnings`、`--verbose`、`--output text|json`。`--` 之后的参数原样追加在 xcodebuild 命令行的最后；xcodebuild 对同一选项取最后一次，所以这里写的优先。
 
 ## 平台与选设备
@@ -79,8 +81,8 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 
 - **状态行**用 xcodebuild 自己的叫法：`BUILD`、`TEST BUILD`（build-for-testing）、`TEST`、`TEST EXECUTE`（test-without-building），结果是 `SUCCEEDED`、`FAILED` 或 `INTERRUPTED`（被信号终止）。退出状态非 0 时写出来。
 - **错误和警告来自结果包**（`xcrun xcresulttool get build-results`），不解析日志文本。位置是编译器打印的那种从 1 开始的行列号；结果包里记的是从 0 开始的，工具已经换算。路径在当前目录之内时显示相对路径。
-- **警告默认只给个数**，`--warnings` 才逐条列出（静态分析的警告也算在内）。
-- **测试计数和失败的测试来自** `xcrun xcresulttool get test-results summary`，swift-testing 和 XCTest 都在里面。失败的测试按 `-only-testing` 能用的写法列出（`Target/Class/test()` 或 `Target/test()`），可以直接拿去重跑。
+- **警告默认只给个数**，`--warnings` 才逐条列出（静态分析的警告也算在内）。增量构建只报这次重新编译的文件里的警告，没改动的文件的警告不会再出现，警告数因此会比全量构建少——这是 xcodebuild 本身的行为。
+- **测试计数和失败的测试来自** `xcrun xcresulttool get test-results summary`，swift-testing 和 XCTest 都在里面。测试因为编译失败没跑起来时，xcresulttool 照样给出全是 0 的计数，报告不写 `tests:` 这一行，只列编译错误（包括 xcodebuild 的 `Testing cancelled because the build failed.`）。失败的测试按 `-only-testing` 能用的写法列出（`Target/Class/test()` 或 `Target/test()`），可以直接拿去重跑。
 - **没有别的能解释失败时，打印日志最后 30 行非空行**：xcodebuild 没写结果包（例如用法错误），或者结果包里只有 xcodebuild 的占位错误 `xcodebuild encountered an error (65)`（例如 scheme 名写错）。`note:` 行说明结果包缺失或读不出来。
 - `--verbose` 让 xcodebuild 的日志在运行时同时写到 stderr；报告照旧写在 stdout。
 

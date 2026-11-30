@@ -406,6 +406,7 @@ swift-xcode-build app-path [--platform &lt;platform&gt;] [--workspace &lt;path&g
         <li><strong>结果包和日志</strong>：<code>&lt;DerivedData&gt;/Logs/swift-xcode-build/&lt;action&gt;-&lt;UTC 时间戳&gt;.xcresult</code> 与同名 <code>.log</code>，只留最近 10 次；没给产物目录时放 <code>$TMPDIR/swift-xcode-build/</code>。</li>
         <li><strong>报告</strong>：默认精简文本；<code>--output json</code> 输出同一份内容（带 <code>schemaVersion</code>）；<code>--warnings</code> 才逐条列警告；<code>--verbose</code> 把原始日志实时写到 stderr。没有结果包、或结果包里只有 xcodebuild 的占位错误时，打印日志最后 30 行非空行。</li>
         <li><strong>退出状态</strong>：沿用 xcodebuild 的；被信号终止为 128 + 信号编号；工具参数错误 64；启动不了 xcodebuild 等内部失败 70。结果包读不出来不改变退出状态。</li>
+        <li><strong>跳过校验</strong>：<code>build</code> / <code>test</code> 总是带 <code>-skipPackagePluginValidation</code> 与 <code>-skipMacroValidation</code>。</li>
         <li><strong>限核</strong>：<code>--jobs</code> → <code>-jobs</code>，<code>--parallel-testing-workers</code> → <code>-maximum-parallel-testing-workers</code>，由 <code>queued-build</code> 在受限机器上补。<code>--</code> 之后的参数追加在最后，显式写的优先。</li>
         <li><strong><code>schemes</code></strong>：<code>ListCommand</code>；给了产物目录时用 <code>-IDECustomDerivedDataLocation=</code> 隔离。</li>
         <li><strong><code>app-path</code></strong>：<code>-showBuildSettings</code>，取 <code>PRODUCT_TYPE</code> 为 application 的 target，打印 <code>TARGET_BUILD_DIR/FULL_PRODUCT_NAME</code>；多个时每行 <code>&lt;target&gt;: &lt;path&gt;</code>，一个都没有时退出 1。</li>
@@ -671,7 +672,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>12 条，最近一条：实现完成，待用户看过后收尾</summary>
+    <summary>15 条，最近一条：测试因编译失败没跑时不写测试计数</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -689,6 +690,9 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</
           <tr><td class="numeric">2026-11-30</td><td>只有占位错误时也附日志尾部</td><td>scheme 名写错时结果包只有 <code>xcodebuild encountered an error (65)</code>；日志尾部跳过空行</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>不用 <code>catch where</code></td><td>Swift 6.2（Xcode 26.6）对类型化 throws 的 <code>catch where</code> 编译崩溃</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>实现完成，待用户看过后收尾</td><td>Xcode 27.2 与 26.6 下全部测试通过（含真实构建）；第 7 步等用户确认</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>在真实工程上实测</td><td>XCOrganizer 构建与 <code>app-path</code>、FrameworkToolbox 的模拟器构建与 914 个测试、副本里的编译错误与失败测试、写错 scheme、<code>--warnings</code>、JSON 都符合设计；与 XcodeBuildMCP 编译任务数相同、耗时相当</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>默认跳过插件与宏的校验</td><td>没设 <code>IDESkipMacroFingerprintValidation</code> 的机器上，依赖包里未被信任的宏会让无人值守的构建失败。用户批准</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>测试因编译失败没跑时不写测试计数</td><td>全是 0 的计数会被误读成跑了 0 个测试。用户批准</td></tr>
         </tbody>
       </table>
       </div>

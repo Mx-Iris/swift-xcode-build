@@ -101,6 +101,7 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 - **结果包和日志**：每次 `build` / `test` 分配 `<DerivedData>/Logs/swift-xcode-build/<action>-<UTC 时间戳>.xcresult`，完整日志同名 `.log` 存在旁边。只保留最近 10 次的结果包与日志；没给 `--derived-data-path` 时放在 `$TMPDIR/swift-xcode-build/`。
 - **报告**：默认打印精简文本——状态行、错误（`文件:行:列: 消息 [target]`）、警告数（`--warnings` 才逐条列出）、测试计数和失败的测试、结果包与日志路径。`--output json` 打印同一份内容的 JSON（带 `schemaVersion`）。`--verbose` 把原始日志同时实时写到 stderr。
 - **没有别的能解释失败时**——xcodebuild 没写结果包（用法错误等），或结果包里只有 `xcodebuild encountered an error (N)` 这条占位错误（scheme 名写错等）——报告改为打印日志最后 30 行非空行。
+- **跳过插件与宏的校验**：`build` / `test` 总是带 `-skipPackagePluginValidation` 与 `-skipMacroValidation`（2026-11-30 实测后加上，见决策日志）。
 - **退出状态**：xcodebuild 正常退出时原样沿用它的退出状态；被信号终止时用 128 + 信号编号；工具自己的参数错误为 64；启动不了 xcodebuild 等工具内部失败为 70。结果包读不出来不改变退出状态，只在报告里加一行提示。
 - **限核**：`--jobs` 渲染成 `-jobs`，`--parallel-testing-workers` 渲染成 `-maximum-parallel-testing-workers`。`queued-build` 在受限机器上给 `build` / `test` 补这两个选项。`--` 之后的参数原样追加在最后，xcodebuild 对同一选项取最后一次，所以显式写的优先。
 - **`schemes`**：`ListCommand`。给了 `--derived-data-path` 时用 `-IDECustomDerivedDataLocation=` 隔离（`-list` 不能配 `-derivedDataPath`）。输出 scheme 列表；对工程另列 target 与 configuration。
@@ -535,3 +536,6 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 只有占位错误时也附日志尾部 | 实测 scheme 名写错时结果包只有 `xcodebuild encountered an error (65)`，真正原因只在日志里；日志尾部跳过空行 |
 | 2026-11-30 | 不用 `catch where` | Swift 6.2（Xcode 26.6）对类型化 throws 的 `catch where` 编译崩溃，改写后两个版本都能编 |
 | 2026-11-30 | 实现完成，待用户看过后收尾 | Xcode 27.2 与 26.6 下全部测试通过（含 `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 的真实构建）；第 7 步（仓库外的工具链切换）等用户确认 |
+| 2026-11-30 | 在真实工程上实测 | 用户要求实测：XCOrganizer（macOS app）构建与 `app-path`、FrameworkToolbox 的 iOS 模拟器构建与 914 个测试（与原始日志逐个核对一致）、副本里的编译错误与失败测试、写错 scheme、`--warnings`、JSON 都符合设计；与 XcodeBuildMCP 编同一工程，编译任务数相同、耗时相当 |
+| 2026-11-30 | 默认跳过插件与宏的校验 | 实测发现公司那台的 Xcode 默认设置（`IDESkipMacroFingerprintValidation`）关了宏校验，没设的机器上依赖包里未被信任的宏会让无人值守的构建失败；XcodeBuildMCP 也默认带这两个参数。用户批准 |
+| 2026-11-30 | 测试因编译失败没跑时不写测试计数 | 这种情况下 xcresulttool 给出全是 0 的计数，「0 passed, 0 failed」会被误读成跑了 0 个测试。用户批准 |

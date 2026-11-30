@@ -52,6 +52,8 @@ struct `Running a build or a test` {
             "-destination", "platform=macOS",
             "-derivedDataPath", run.derivedData.path.string,
             "-resultBundlePath", resultBundlePath.string,
+            "-skipPackagePluginValidation",
+            "-skipMacroValidation",
             "build",
         ])
     }
@@ -91,6 +93,21 @@ struct `Running a build or a test` {
         #expect(report.errors.count == 1)
         #expect(report.tests == nil)
         #expect(report.notices.isEmpty)
+    }
+
+    @Test func `a test run that failed to build has no test counts, though xcresulttool reports zeros`() async throws {
+        let run = try FakeRun(
+            exitStatus: 65,
+            buildResults: "build-results-test-action-build-failed.json",
+            testSummary: "test-results-summary-build-failed.json"
+        )
+        defer { run.remove() }
+
+        let report = try await run.perform(.test(withoutBuilding: false))
+
+        #expect(report.tests == nil)
+        #expect(report.errors.map(\.message) == ["Testing cancelled because the build failed.", "Cannot find 'undefinedName' in scope"])
+        #expect(!ActionReportRenderer().text(report).contains("tests:"))
     }
 
     @Test func `without a result bundle the report shows the end of the log`() async throws {

@@ -146,6 +146,11 @@ package struct ActionRunner: Sendable {
         }
         do {
             let summary = try await resultBundleReader.testSummary(at: path)
+            // A test run that failed to build still has a summary, with every count zero;
+            // reporting "0 passed, 0 failed" would read as if the tests had run.
+            if summary.totalTestCount == 0 && !report.errors.isEmpty {
+                return
+            }
             report.tests = TestCounts(
                 total: summary.totalTestCount,
                 passed: summary.passedTests,

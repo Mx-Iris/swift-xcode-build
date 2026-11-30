@@ -13,7 +13,17 @@ struct `Rendering a request` {
     func `each kind of run is its xcodebuild action`(kind: ActionKind, action: String) {
         let request = ActionRequest(kind: kind, scheme: "App")
         let command = request.makeBuildCommand(destination: .macOS(), resultBundlePath: "/tmp/run.xcresult")
-        #expect(command.arguments == ["-scheme", "App", "-destination", "platform=macOS", "-resultBundlePath", "/tmp/run.xcresult", action])
+        #expect(command.arguments == [
+            "-scheme", "App", "-destination", "platform=macOS", "-resultBundlePath", "/tmp/run.xcresult",
+            "-skipPackagePluginValidation", "-skipMacroValidation", action,
+        ])
+    }
+
+    @Test(arguments: [ActionKind.build(forTesting: false), .build(forTesting: true), .test(withoutBuilding: false), .test(withoutBuilding: true)])
+    func `runs skip the validation of package plugins and macros, which would stop a build nobody can confirm`(kind: ActionKind) {
+        let command = ActionRequest(kind: kind, scheme: "App").makeBuildCommand(destination: .macOS(), resultBundlePath: "/tmp/run.xcresult")
+        #expect(command.packageResolution.skipMacroValidation)
+        #expect(command.packageResolution.skipPackagePluginValidation)
     }
 
     @Test func `every option of a test run reaches xcodebuild, and the arguments after -- come last`() {
@@ -40,6 +50,8 @@ struct `Rendering a request` {
             "-destination", "id=UDID",
             "-derivedDataPath", "/tmp/DerivedData",
             "-resultBundlePath", "/tmp/run.xcresult",
+            "-skipPackagePluginValidation",
+            "-skipMacroValidation",
             "-testPlan", "Unit",
             "-only-testing", "AppTests/LoginTests",
             "-skip-testing", "AppTests/SlowTests",
