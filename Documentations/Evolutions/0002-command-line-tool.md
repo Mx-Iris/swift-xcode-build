@@ -587,3 +587,4 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 追加耗时分析、`report`、`compare` | 用户读了 Tuist 关于让 AI 读懂 Xcode 构建的文章后批准追加。数据取自结果包的构建日志（`xcresulttool get log`），不替换构建服务：后者依赖随时会变的内部协议，还会与构建槽位接管 xcodebuild 的机制叠加。依赖图、关键路径、缓存命中率只有协议里有，不做 |
 | 2026-11-30 | 第二批实现完成 | 在 FrameworkToolbox 上实测后又改了三处：不到 0.05 秒的任务与 target 不列（增量构建里全是 `0.0s`）；`1 task` 的单复数；`compare` 不给较早的那次时，找同动作、同 scheme 的上一次，而不是简单的 `latest~1`（否则会拿 build 去比 test）。Xcode 27.2 与 26.6 下全部测试通过 |
 | 2026-11-30 | Implemented，编号 0002 | 实现合进 `main`；落地前在 Xcode 27.2 与 26.6 下重跑全部测试，都通过。第 7 步（仓库外的工具链切换）列为后续项：用户选择先收尾、再切换，动手前再确认一次。文档：使用指南已随代码同步；第 4 步踩到的结果包读取的坑（行列号从 0 开始、两个 Xcode 版本给失败测试位置的方式不同、构建前失败只有占位错误），连同去噪、耗时、存下的报告与对比的规则，另写成[实现说明](../Internal/CommandLineToolImplementation.md)；术语表的「运行产物目录」补上存下的报告和指认一次运行的写法，没有别的新术语 |
+| 2026-11-30 | 后续：关键路径由 [0003](0003-critical-path-timing.md) 实现 | 第二批时判断「依赖图只有构建服务的协议里有」不对：Swift Build 每次构建都把它写进构建描述目录的 `target-graph.txt` |

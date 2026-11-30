@@ -1,13 +1,13 @@
-# Draft - `--timing` 加上关键路径：构建最后在等哪一串 target
+# 0003 - `--timing` 加上关键路径：构建最后在等哪一串 target
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-11-30
 - **最后更新**: 2026-11-30
 - **所属愿景**: 无
 - **关联提案**: [0002 命令行工具 swift-xcode-build](0002-command-line-tool.md)（`--timing` 由它的第 8 步引入，本提案在其上追加）
-- **实现分支 / PR**: `feature/critical-path-timing`（worktree `.worktrees/swift-xcode-build-CriticalPathTiming`）
-- **配套文档**: 待定 —— 落地时更新[使用指南](../Guides/CommandLineTool.md)与[实现说明](../Internal/CommandLineToolImplementation.md)
+- **实现分支 / PR**: `feature/critical-path-timing`（已合进 `main` 并删除）
+- **配套文档**: [使用指南](../Guides/CommandLineTool.md)的「关键路径」一节、[实现说明](../Internal/CommandLineToolImplementation.md)第 14 条
 - **网页版**: 同目录同名的 `.html`
 
 ## 摘要
@@ -308,3 +308,4 @@ critical path: <targetCount> targets, done <endSeconds> into the build[; the fir
 | 2026-11-30 | 规划时间不到 0.05 秒时第一行不写它 | 实测 XCOrganizer 的全量构建把规划也记成任务（`Create build description`、`Compute target dependency graph`），第一个任务随构建开始，「started at 0.0s」是废话 |
 | 2026-11-30 | 更正：JSON 秒数保留两位小数 | 提案原写一位，现有 `Timing` 实际保留两位（`rounded` 取百分之一秒），关键路径照它 |
 | 2026-11-30 | 实现完成，待用户看过后收尾 | Xcode 27.2 与 26.6 下全部 206 个测试通过，都含 `SWIFT_XCODE_BUILD_TESTS_BUILD=1` 的真实构建（之后只改了输出格式，又在两个版本下各跑了一遍单元测试）。在 XCOrganizer 上清掉 `Build/` 全量构建一次：1 分 10 秒、3437 个任务，关键路径 21 个 target，与原型的形状一致（swift-syntax → FrameworkToolbox → UIFoundation → XCOrganizer），单步最久的是 `SwiftSyntax509_Aggregation` 27.2 秒。文档：使用指南加「关键路径」一节与 JSON 字段，实现说明加第 14 条，术语表登记「关键路径」，README 的 `--timing` 一条同步；不另写新文章 |
+| 2026-11-30 | Implemented，编号 0003 | 用户看过后收尾，合进 `main`；落地前验证沿用实现完成时的结果（两个 Xcode 下全部 206 个测试通过，含真实构建）。没有未完成的小项；非目标里的编译缓存命中数、`compare` 比较关键路径留待以后。文档：使用指南的「关键路径」一节与 JSON 字段、实现说明第 14 条、术语表「关键路径」、README 都已随实现同步，不需要另写文章；0002 的决策日志补一行指向本提案 |

@@ -1,6 +1,6 @@
 # 命令行工具 swift-xcode-build：实现说明
 
-> 配套提案见 [命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口](../Evolutions/0002-command-line-tool.md)，关键路径（第 14 条）见 [`--timing` 加上关键路径](../Evolutions/draft-critical-path-timing.md)；调用方契约见[使用指南](../Guides/CommandLineTool.md)。
+> 配套提案见 [命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口](../Evolutions/0002-command-line-tool.md)，关键路径（第 14 条）见 [`--timing` 加上关键路径](../Evolutions/0003-critical-path-timing.md)；调用方契约见[使用指南](../Guides/CommandLineTool.md)。
 > 本文记录**实际落地的实现**、读结果包时踩到的坑与已知降级，面向维护者。
 > 文中 xcodebuild 与 xcresulttool 的行为都在 Xcode 27.2 和 Xcode 26.6 上实测过。
 

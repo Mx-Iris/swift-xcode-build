@@ -2,7 +2,7 @@
 
 > 一条命令构建或测试一个 scheme，几行字说清哪里错了。
 > 可执行 product：`swift-xcode-build`（target `SwiftXcodeBuildCommand`，逻辑在 `XcodeBuildCommandLine`）。
-> 配套提案：[命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口](../Evolutions/0002-command-line-tool.md)。
+> 配套提案：[命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口](../Evolutions/0002-command-line-tool.md)；关键路径见 [`--timing` 加上关键路径](../Evolutions/0003-critical-path-timing.md)。
 
 面向**调用方**（人和 agent）：怎么用、输出怎么读、退出状态是什么意思。用词见[术语表](../Glossary.md)。
 
