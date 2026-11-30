@@ -9,3 +9,4 @@ DerivedData/
 Package.resolved
 Tests/Fixtures/MinimalPackage/.swiftpm/
 Tests/Fixtures/MinimalProject/MinimalProject.xcodeproj/project.xcworkspace/
+.worktrees/
