@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft - 命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口</title>
+<style>
+/* Evolution proposal page, shared style (style A, "Apple documentation").
+   Copy this whole <style> block verbatim. Page-specific rules, if any, go only
+   in the marked block at the end. Must render in WebKit (Safari, Xcode preview,
+   Quick Look): no JavaScript, no external resources. */
+:root {
+  --background: #ffffff; --foreground: #1d1d1f; --secondary: #6e6e73; --separator: #d2d2d7;
+  --panel: #f5f5f7; --code-background: #f2f2f4; --accent: #0071e3;
+  --added: #1f8a4c; --added-fill: #e3f5ea;
+  --changed: #b26a00; --changed-fill: #fdf0db;
+  --removed: #c62828; --removed-fill: #fbe4e4;
+  --moved: #0066cc; --moved-fill: #e5f0fc;
+  --kept: #6e6e73; --kept-fill: #ececef;
+  --token-keyword: #ad3da4; --token-type: #3900a0; --token-string: #c41a16; --token-number: #1c00cf;
+  --token-comment: #707f8c; --token-macro: #643820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e; --foreground: #f2f2f7; --secondary: #a1a1a6; --separator: #3a3a3c;
+    --panel: #2c2c2e; --code-background: #2a2a2d; --accent: #4ea1ff;
+    --added: #4cd281; --added-fill: #183826;
+    --changed: #ffb340; --changed-fill: #3d2c10;
+    --removed: #ff6b6b; --removed-fill: #3d1a1a;
+    --moved: #5aa9ff; --moved-fill: #142b45;
+    --kept: #b0b0b5; --kept-fill: #333336;
+    --token-keyword: #fc5fa3; --token-type: #d0a8ff; --token-string: #fc6a5d; --token-number: #d0bf69;
+    --token-comment: #7f8c98; --token-macro: #fd8f3f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--background); color: var(--foreground);
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+.svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Header */
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--secondary); }
+.crumb + .crumb::before { content: " / "; }
+h1 { font-size: 28px; line-height: 1.3; letter-spacing: -0.01em; margin: 0 0 12px; }
+h1 code { font-size: 0.8em; }
+.proposal-number { color: var(--secondary); margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13px; color: var(--secondary); }
+.meta div { display: flex; gap: 6px; align-items: baseline; }
+.meta dd { margin: 0; color: var(--foreground); }
+.meta dd code { font-size: 12px; }
+.status { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.status-accepted { color: var(--moved); background: var(--moved-fill); }
+.status-in-progress { color: var(--changed); background: var(--changed-fill); }
+.status-implemented { color: var(--added); background: var(--added-fill); }
+.status-rejected, .status-withdrawn { color: var(--removed); background: var(--removed-fill); }
+
+/* Table of contents */
+.toc { margin: 22px 0 8px; padding: 8px 10px; background: var(--panel); border-radius: 12px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.toc li { margin: 0; }
+.toc a { display: inline-block; padding: 3px 11px; border-radius: 999px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.toc a:hover { background: var(--background); }
+
+/* Text */
+section { scroll-margin-top: 16px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--separator); }
+h3 { font-size: 16px; margin: 22px 0 8px; }
+h4 { font-size: 15px; margin: 18px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--separator); color: var(--secondary); }
+hr { border: none; border-top: 1px solid var(--separator); margin: 24px 0; }
+
+/* Code */
+code { font: 0.86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--code-background); padding: 1px 5px; border-radius: 5px; }
+pre { background: var(--code-background); border-radius: 10px; padding: 14px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+.token-keyword { color: var(--token-keyword); font-weight: 600; }
+.token-type { color: var(--token-type); }
+.token-string { color: var(--token-string); }
+.token-number { color: var(--token-number); }
+.token-comment { color: var(--token-comment); }
+.token-macro { color: var(--token-macro); }
+
+/* Callouts */
+.callout { background: var(--panel); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+.callout-note { border-left-color: var(--secondary); }
+.callout-warning { border-left-color: var(--changed); }
+.callout-title { margin: 0 0 6px; font-weight: 600; }
+.callout > :last-child { margin-bottom: 0; }
+.callout ol, .callout ul { margin: 6px 0 0; }
+
+/* Diagrams */
+.legend { list-style: none; padding: 0; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--secondary); }
+.legend li { margin: 0; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; vertical-align: -2px; margin-right: 6px; }
+.swatch-added { background: var(--added-fill); border-color: var(--added); }
+.swatch-changed { background: var(--changed-fill); border-color: var(--changed); }
+.swatch-removed { background: var(--removed-fill); border-color: var(--removed); border-style: dashed; }
+.swatch-moved { background: var(--moved-fill); border-color: var(--moved); }
+.swatch-kept { background: var(--kept-fill); border-color: var(--kept); }
+.figure { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.figure-narrow svg { min-width: 0; max-width: 640px; margin: 0 auto; }
+.figure-caption { font-size: 13px; color: var(--secondary); margin-top: 8px; }
+svg text { font: 12px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--foreground); }
+svg .group-label { font-size: 13px; font-weight: 700; }
+svg .caption { font-size: 10.5px; fill: var(--secondary); }
+svg .strike { text-decoration: line-through; }
+svg .group { fill: none; stroke: var(--separator); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .box-added { fill: var(--added-fill); stroke: var(--added); stroke-width: 1.5; }
+svg .box-changed { fill: var(--changed-fill); stroke: var(--changed); stroke-width: 1.5; }
+svg .box-removed { fill: var(--removed-fill); stroke: var(--removed); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .box-moved { fill: var(--moved-fill); stroke: var(--moved); stroke-width: 1.5; }
+svg .box-kept { fill: var(--kept-fill); stroke: var(--kept); stroke-width: 1.2; }
+svg .arrow { fill: none; stroke: var(--secondary); stroke-width: 1.4; marker-end: url(#arrowhead); }
+svg .arrow-weak { stroke-dasharray: 4 3; }
+svg .arrow-removed { stroke: var(--removed); stroke-dasharray: 4 3; }
+svg .arrowhead { fill: var(--secondary); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { border: 1px solid var(--separator); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; }
+.numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.tag-added { color: var(--added); background: var(--added-fill); }
+.tag-changed { color: var(--changed); background: var(--changed-fill); }
+.tag-removed { color: var(--removed); background: var(--removed-fill); }
+.tag-moved { color: var(--moved); background: var(--moved-fill); }
+
+/* Collapsible sections */
+details { border: 1px solid var(--separator); border-radius: 12px; margin: 12px 0; overflow: hidden; }
+summary { cursor: pointer; list-style: none; padding: 11px 16px; font-weight: 600; background: var(--panel); }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; display: inline-block; width: 1em; color: var(--secondary); -webkit-transition: -webkit-transform 0.15s; transition: transform 0.15s; }
+details[open] > summary::before { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+details[open] > summary { border-bottom: 1px solid var(--separator); }
+.details-body { padding: 4px 16px 12px; }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 56px; }
+  h1 { font-size: 23px; }
+}
+
+/* ===== Page-specific styles (only for elements the shared style lacks, e.g. UI mockups) ===== */
+</style>
+</head>
+<body>
+<svg class="svg-definitions" aria-hidden="true" focusable="false">
+  <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+</svg>
+<div class="page">
+
+<header class="doc-header">
+  <p class="eyebrow"><span class="crumb">swift-xcode-build</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
+  <h1><span class="proposal-number">Draft</span> 命令行工具 swift-xcode-build：替代 XcodeBuildMCP 的构建与测试入口</h1>
+  <dl class="meta">
+    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-11-30</dd></div>
+    <div><dt>项目类型</dt><dd>库</dd></div>
+    <div><dt>原文</dt><dd><code>draft-command-line-tool.md</code></dd></div>
+  </dl>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#decide">要你定</a></li>
+    <li><a href="#architecture">架构图</a></li>
+    <li><a href="#map">改动地图</a></li>
+    <li><a href="#design">详细设计</a></li>
+    <li><a href="#research">调研</a></li>
+    <li><a href="#alternatives">替代方案</a></li>
+    <li><a href="#impact">影响</a></li>
+    <li><a href="#steps">落地步骤</a></li>
+    <li><a href="#log">决策日志</a></li>
+  </ol>
+</nav>
+
+<main class="content">
+
+<section id="summary">
+  <h2>摘要</h2>
+  <p>在本包里新增一个可执行 product <code>swift-xcode-build</code>，用 <code>XcodeBuild</code> 模块驱动 xcodebuild，替代 agent 目前当作第一级构建工具的 XcodeBuildMCP CLI。第一版只做实际用得到的四个子命令：<code>build</code>、<code>test</code>、<code>schemes</code>、<code>app-path</code>。一个 <code>--platform</code> 选项覆盖 macOS、Mac Catalyst、各平台真机与模拟器；模拟器没点名时自动挑一台。</p>
+  <p>每次 <code>build</code> / <code>test</code> 都把结果包（<code>.xcresult</code>）和完整日志存到 DerivedData 下，再用 Xcode 自带的 <code>xcresulttool</code> 读出错误、警告和失败的测试，打印一份精简报告（可选 JSON），并以 xcodebuild 自己的退出状态退出。产物目录、构建队列这些机器上的约定不写进工具：目录由调用方用参数给，排队与限核仍由 <code>queued-build</code> 负责。</p>
+  <p>落地后同步改 <code>queued-build</code> 与它的 hook、全局 agent 指令和 <code>xcode-build-and-test</code> skill，三台机器装上新工具、卸掉 XcodeBuildMCP。</p>
+  <p><strong>动机</strong>：上游 2.7.1 改名为 MobileBuildMCP，命令、环境变量、配置目录全部换名；而对话记录里约 600 次调用，九成是 macOS 与模拟器上的 build、test，UI 自动化、调试、脚手架几乎没用过。为这几个子命令装一个 217 MB 的 Node 应用并跟着它改名不划算。xcsift 的测试摘要有过误报、自身退出码恒为 0，新工具直接沿用 xcodebuild 的退出状态并读 Apple 的结果包，这两个坑一起消失。</p>
+</section>
+
+<section id="decide">
+  <h2>要你定</h2>
+  <div class="callout">
+    <p class="callout-title">批准这份方案（轻量档：点头即可动手）</p>
+    <ol>
+      <li>按本方案开始实现，还是先调整？</li>
+    </ol>
+  </div>
+  <div class="callout callout-note">
+    <p class="callout-title">agent 自己定的假设（可推翻）</p>
+    <ul>
+      <li>产物目录不内置默认值，继续显式传 <code>--derived-data-path</code>；不给就用 xcodebuild 的默认位置。</li>
+      <li>诊断来自结果包（<code>xcresulttool</code>），不解析日志文本。</li>
+      <li>结果包与日志放在 <code>&lt;DerivedData&gt;/Logs/swift-xcode-build/</code>，只留最近 10 次。</li>
+      <li>用一个 <code>--platform</code> 选项，不按平台分子命令。</li>
+      <li>模拟器没点名时，build 与 test 都自动挑一台具体模拟器（系统最新、iPhone 优先）。</li>
+      <li>不经构建槽位转发；但经 <code>PATH</code> 找 <code>xcodebuild</code>，为日后转发留路。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2>架构图</h2>
+  <ul class="legend">
+    <li><i class="swatch swatch-added"></i>新增</li>
+    <li><i class="swatch swatch-changed"></i>修改</li>
+    <li><i class="swatch swatch-removed"></i>删除</li>
+    <li><i class="swatch swatch-moved"></i>移动</li>
+    <li><i class="swatch swatch-kept"></i>不变</li>
+  </ul>
+
+  <h3>包结构</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 420" role="img" aria-label="Package structure">
+    <rect class="group" x="10" y="10" width="980" height="400" rx="10"/>
+    <text class="group-label" x="22" y="30">swift-xcode-build (package)</text>
+
+    <rect class="box-added" x="30" y="56" width="260" height="70" rx="6"/>
+    <text x="40" y="76">SwiftXcodeBuildCommand</text>
+    <text class="caption" x="40" y="94">executable "swift-xcode-build"</text>
+    <text class="caption" x="40" y="112">build | test | schemes | app-path</text>
+
+    <rect class="box-moved" x="30" y="336" width="260" height="56" rx="6"/>
+    <text x="40" y="356">TestingSupport</text>
+    <text class="caption" x="40" y="374">FakeXcodeBuild, moved from XcodeBuildTests</text>
+
+    <rect class="group" x="320" y="44" width="350" height="356" rx="10"/>
+    <text class="group-label" x="332" y="62">XcodeBuildCommandLine (target, not a product)</text>
+    <rect class="box-added" x="340" y="72" width="310" height="34" rx="6"/><text x="350" y="94">ActionRequest</text>
+    <rect class="box-added" x="340" y="116" width="310" height="34" rx="6"/><text x="350" y="138">DestinationResolver</text>
+    <rect class="box-added" x="340" y="160" width="310" height="34" rx="6"/><text x="350" y="182">ActionRunner · ExecutableLocator</text>
+    <rect class="box-added" x="340" y="204" width="310" height="34" rx="6"/><text x="350" y="226">RunArtifactsLocation</text>
+    <rect class="box-added" x="340" y="248" width="310" height="34" rx="6"/><text x="350" y="270">ResultBundleReader</text>
+    <rect class="box-added" x="340" y="292" width="310" height="34" rx="6"/><text x="350" y="314">ActionReport (text | json)</text>
+    <rect class="box-added" x="340" y="336" width="310" height="34" rx="6"/><text x="350" y="358">SchemeListing · AppPathResolver</text>
+
+    <rect class="box-kept" x="720" y="56" width="250" height="214" rx="6"/>
+    <text x="732" y="78">XcodeBuild</text>
+    <text class="caption" x="732" y="96">library product, public API unchanged</text>
+    <text class="caption" x="732" y="128">BuildCommand</text>
+    <text class="caption" x="732" y="160">ShowDestinationsCommand</text>
+    <text class="caption" x="732" y="192">XcodeBuildTool.run(_:body:)</text>
+    <text class="caption" x="732" y="224">ListCommand</text>
+    <text class="caption" x="732" y="248">ShowBuildSettingsCommand</text>
+
+    <rect class="box-kept" x="720" y="292" width="250" height="44" rx="6"/>
+    <text x="732" y="312">xcrun xcresulttool</text>
+    <text class="caption" x="732" y="328">via swift-subprocess</text>
+
+    <path class="arrow" d="M 290 90 L 340 89"/>
+    <path class="arrow" d="M 650 89 L 720 124"/>
+    <path class="arrow" d="M 650 133 L 720 156"/>
+    <path class="arrow" d="M 650 177 L 720 188"/>
+    <path class="arrow" d="M 650 265 L 720 312"/>
+    <path class="arrow" d="M 650 353 L 720 236"/>
+    <path class="arrow arrow-weak" d="M 160 336 L 160 126"/>
+  </svg>
+  </div>
+  <p class="figure-caption">新逻辑全部在内部 target <code>XcodeBuildCommandLine</code> 里，只经公开 API 使用 <code>XcodeBuild</code>；结果包由 <code>xcresulttool</code> 读取。</p>
+
+  <h3>机器上的工具链</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 220" role="img" aria-label="Agent toolchain">
+    <rect class="group" x="10" y="10" width="980" height="200" rx="10"/>
+    <text class="group-label" x="22" y="30">agent toolchain on each machine</text>
+    <rect class="box-removed" x="30" y="46" width="300" height="50" rx="6"/>
+    <text class="strike" x="40" y="66">/opt/homebrew/bin/xcodebuildmcp</text>
+    <text class="caption" x="40" y="84">Homebrew · Node · 217 MB</text>
+    <rect class="box-removed" x="30" y="140" width="300" height="50" rx="6"/>
+    <text class="strike" x="40" y="160">skill xcodebuildmcp-cli</text>
+    <text class="caption" x="40" y="178">local, Claude and Codex</text>
+    <rect class="box-added" x="380" y="92" width="300" height="50" rx="6"/>
+    <text x="390" y="112">~/.local/bin/swift-xcode-build</text>
+    <text class="caption" x="390" y="130">→ &lt;repository&gt;/.build/release</text>
+    <rect class="box-changed" x="730" y="46" width="240" height="50" rx="6"/>
+    <text x="740" y="66">queued-build.sh</text>
+    <text class="caption" x="740" y="84">cap and hook → swift-xcode-build</text>
+    <rect class="box-changed" x="730" y="140" width="240" height="50" rx="6"/>
+    <text x="740" y="160">Shared.md · xcode-build-and-test</text>
+    <text class="caption" x="740" y="178">tier 1 → swift-xcode-build</text>
+    <path class="arrow" d="M 730 71 L 680 108"/>
+    <path class="arrow arrow-weak" d="M 730 165 L 680 128"/>
+  </svg>
+  </div>
+
+  <h3>一次 test 的流程</h3>
+  <div class="figure figure-narrow">
+  <svg viewBox="0 0 640 590" role="img" aria-label="Test flow">
+    <rect class="box-changed" x="20" y="10" width="600" height="56" rx="6"/>
+    <text x="32" y="32">queued-build</text>
+    <text class="caption" x="32" y="52">waits for the lock, appends --jobs 8 --parallel-testing-workers 8</text>
+    <rect class="box-added" x="20" y="86" width="600" height="56" rx="6"/>
+    <text x="32" y="108">DestinationResolver</text>
+    <text class="caption" x="32" y="128">xcodebuild -showdestinations → id=&lt;UDID&gt; (newest iOS, iPhone first)</text>
+    <rect class="box-added" x="20" y="162" width="600" height="56" rx="6"/>
+    <text x="32" y="184">RunArtifactsLocation</text>
+    <text class="caption" x="32" y="204">D/Logs/swift-xcode-build/test-&lt;timestamp&gt;.xcresult and .log; keep 10</text>
+    <rect class="box-added" x="20" y="238" width="600" height="72" rx="6"/>
+    <text x="32" y="260">ActionRunner</text>
+    <text class="caption" x="32" y="280">xcodebuild test -destination id=&lt;UDID&gt; -derivedDataPath D -resultBundlePath …</text>
+    <text class="caption" x="32" y="298">each log line → log file (and stderr with --verbose)</text>
+    <rect class="box-added" x="20" y="330" width="600" height="72" rx="6"/>
+    <text x="32" y="352">ResultBundleReader</text>
+    <text class="caption" x="32" y="372">xcresulttool get build-results --path &lt;bundle&gt; --compact</text>
+    <text class="caption" x="32" y="390">xcresulttool get test-results summary --path &lt;bundle&gt; --compact</text>
+    <rect class="box-added" x="20" y="422" width="600" height="56" rx="6"/>
+    <text x="32" y="444">ActionReport</text>
+    <text class="caption" x="32" y="464">stdout, text or json; log tail when there is no bundle</text>
+    <rect class="box-kept" x="20" y="498" width="600" height="44" rx="6"/>
+    <text x="32" y="526">exit with xcodebuild's status</text>
+    <path class="arrow" d="M 320 66 L 320 86"/>
+    <path class="arrow" d="M 320 142 L 320 162"/>
+    <path class="arrow" d="M 320 218 L 320 238"/>
+    <path class="arrow" d="M 320 310 L 320 330"/>
+    <path class="arrow" d="M 320 402 L 320 422"/>
+    <path class="arrow" d="M 320 478 L 320 498"/>
+  </svg>
+  </div>
+  <p class="figure-caption">命令：<code>queued-build swift-xcode-build test --platform ios-simulator --scheme App --derived-data-path D</code></p>
+</section>
+
+<section id="map">
+  <h2>改动地图</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Package.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>加 executable product <code>swift-xcode-build</code>；加 <code>XcodeBuildCommandLine</code>、<code>SwiftXcodeBuildCommand</code>、<code>TestingSupport</code> 三个 target 和两个测试 target；加 swift-argument-parser 依赖</td><td>命令行入口与测试</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/SwiftXcodeBuildCommand/SwiftXcodeBuild.swift</code> · <code>SwiftXcodeBuild</code></td><td><span class="tag tag-added">新增</span></td><td><code>@main</code> 根命令，挂四个子命令，<code>--version</code></td><td>入口</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/SwiftXcodeBuildCommand/CommonOptions.swift</code> · <code>ContainerOptions</code>、<code>DestinationOptions</code>、<code>ReportOptions</code></td><td><span class="tag tag-added">新增</span></td><td>子命令共用的选项组与校验（<code>--workspace</code> 与 <code>--project</code> 互斥等）</td><td>四个子命令共用</td><td class="numeric">1、2</td></tr>
+      <tr><td><code>Sources/SwiftXcodeBuildCommand/ActionSubcommands.swift</code> · <code>BuildSubcommand</code>、<code>TestSubcommand</code></td><td><span class="tag tag-added">新增</span></td><td>选项 → <code>ActionRequest</code>，交给 <code>ActionRunner</code>，按结果退出</td><td>build / test</td><td class="numeric">2、3</td></tr>
+      <tr><td><code>Sources/SwiftXcodeBuildCommand/QuerySubcommands.swift</code> · <code>SchemesSubcommand</code>、<code>AppPathSubcommand</code></td><td><span class="tag tag-added">新增</span></td><td>选项 → 查询，打印结果</td><td>schemes / app-path</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/Platform.swift</code> · <code>Platform</code></td><td><span class="tag tag-added">新增</span></td><td><code>--platform</code> 的十个取值，对应 <code>DestinationPlatform</code>、是否模拟器、是否真机</td><td>一个选项覆盖全部平台</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/DestinationResolver.swift</code> · <code>DestinationResolver</code>、<code>DestinationRequest</code></td><td><span class="tag tag-added">新增</span></td><td>由平台与 <code>--simulator</code> / <code>--device</code> / <code>--os</code> / <code>--arch</code> 得出 destination；模拟器没点名时查 <code>-showdestinations</code> 自动挑</td><td>选设备</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ActionRequest.swift</code> · <code>ActionRequest</code>、<code>ActionKind</code></td><td><span class="tag tag-added">新增</span></td><td>一次 build / test 的全部输入，渲染成 <code>BuildCommand</code></td><td>参数渲染可单测</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ExecutableLocator.swift</code> · <code>ExecutableLocator</code></td><td><span class="tag tag-added">新增</span></td><td>在 <code>PATH</code> 里找 <code>xcodebuild</code>，找不到用 <code>/usr/bin/xcodebuild</code></td><td>让构建槽位的替身日后拦得住</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/RunArtifactsLocation.swift</code> · <code>RunArtifactsLocation</code></td><td><span class="tag tag-added">新增</span></td><td>分配结果包与日志路径、清理到最近 10 次</td><td>结果包必须每次新建</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ActionRunner.swift</code> · <code>ActionRunner</code>、<code>ActionOutcome</code></td><td><span class="tag tag-added">新增</span></td><td>跑 xcodebuild、日志写文件、<code>--verbose</code> 回显到 stderr、收集退出状态与耗时</td><td>执行</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ResultBundleReader.swift</code> · <code>ResultBundleReader</code>、<code>BuildResults</code>、<code>TestSummary</code>、<code>Issue</code>、<code>TestFailure</code></td><td><span class="tag tag-added">新增</span></td><td>经 swift-subprocess 跑 <code>xcresulttool get build-results</code> / <code>get test-results summary</code> 并解码</td><td>结构化诊断来源</td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/SourceLocation.swift</code> · <code>SourceLocation</code></td><td><span class="tag tag-added">新增</span></td><td>从 <code>sourceURL</code> 解析文件与行列；在当前目录之内时显示相对路径</td><td>报告里可定位</td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ActionReport.swift</code> · <code>ActionReport</code>、<code>ActionReportRenderer</code></td><td><span class="tag tag-added">新增</span></td><td>汇总执行结果与结果包内容；渲染 text 与 json；读不到结果包时用日志尾部</td><td>报告</td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ProjectQueries.swift</code> · <code>SchemeListing</code>、<code>AppPathResolver</code></td><td><span class="tag tag-added">新增</span></td><td><code>-list</code> 的隔离与输出；<code>-showBuildSettings</code> 取 app 产物路径</td><td>schemes / app-path</td><td class="numeric">5</td></tr>
+      <tr><td><code>Tests/XcodeBuildTests/Support/FakeXcodeBuild.swift</code> → <code>Tests/TestingSupport/FakeXcodeBuild.swift</code></td><td><span class="tag tag-moved">移动</span></td><td>变成共享的 <code>TestingSupport</code> target</td><td>新旧测试共用假 xcodebuild</td><td class="numeric">1</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/*.swift</code></td><td><span class="tag tag-added">新增</span></td><td>参数渲染、选设备、产物位置与清理、退出状态、结果包解码与报告、schemes、app-path</td><td>逐步的行为清单</td><td class="numeric">2–5</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/Fixtures/*.json</code></td><td><span class="tag tag-added">新增</span></td><td>Xcode 27.2 与 26.6 录的 build-results、test-results summary、showdestinations、showBuildSettings 输出</td><td>解码测试不依赖真实构建</td><td class="numeric">2、4、5</td></tr>
+      <tr><td><code>Tests/SwiftXcodeBuildCommandTests/*.swift</code></td><td><span class="tag tag-added">新增</span></td><td>子命令解析与校验报错</td><td>命令行就是契约</td><td class="numeric">1、2</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/RealBuildTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td><code>SWIFT_XCODE_BUILD_TESTS_BUILD=1</code> 时对最小工程真跑 build / test</td><td>端到端验证</td><td class="numeric">6</td></tr>
+      <tr><td><code>Install swift-xcode-build.command</code></td><td><span class="tag tag-added">新增</span></td><td>仿 build-slot：经 <code>queued-build</code> 做 release 构建，链接到 <code>~/.local/bin</code>，支持 <code>--non-interactive</code></td><td>三台机器安装</td><td class="numeric">6</td></tr>
+      <tr><td><code>README.md</code></td><td><span class="tag tag-changed">修改</span></td><td>加「命令行工具」一节</td><td>对外说明</td><td class="numeric">6</td></tr>
+      <tr><td><code>Documentations/Guides/CommandLineTool.md</code></td><td><span class="tag tag-added">新增</span></td><td>使用指南：子命令、选设备、结果包位置、报告格式与 JSON schema、退出状态</td><td>调用方契约</td><td class="numeric">6</td></tr>
+      <tr><td><code>Documentations/README.md</code>、<code>Documentations/Evolutions/README.md</code></td><td><span class="tag tag-changed">修改</span></td><td>登记本提案与使用指南</td><td>索引</td><td class="numeric">0、6</td></tr>
+      <tr><td><code>Documentations/Glossary.md</code></td><td><span class="tag tag-changed">修改</span></td><td>登记「结果包」「运行产物目录」等新术语</td><td>术语表</td><td class="numeric">6</td></tr>
+      <tr><td>iCloud <code>Scripts/queued-build.sh</code></td><td><span class="tag tag-changed">修改</span></td><td>限核（<code>--jobs</code>、<code>--parallel-testing-workers</code>）、<code>startsBuild</code>、拒绝大工程认 <code>swift-xcode-build</code>；删 <code>xcodebuildmcp</code> 分支</td><td>构建队列</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>Scripts/queued-build.md</code></td><td><span class="tag tag-changed">修改</span></td><td>同步用法</td><td>文档</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>AgentInstructions/Global/Shared.md</code></td><td><span class="tag tag-changed">修改</span></td><td>第一级回退、<code>queued-build</code> 示例、<code>sim-use</code> 一句</td><td>全局指令（改完 render 与 check）</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>AgentInstructions/Global/Codex.md</code></td><td><span class="tag tag-changed">修改</span></td><td>删「保留在本地：<code>xcodebuildmcp-cli</code>」</td><td>skill 已删除</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>Skills/xcode-build-and-test/SKILL.md</code></td><td><span class="tag tag-changed">修改</span></td><td>第一级换成新工具；隔离表与限核表</td><td>agent 用法</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>Skills/xcode-build-and-test/references/swift-xcode-build-cli.md</code></td><td><span class="tag tag-added">新增</span></td><td>新工具的常用命令与报告读法</td><td>主文件保持精简</td><td class="numeric">7</td></tr>
+      <tr><td><code>~/.claude/skills/xcodebuildmcp-cli</code>、<code>~/.codex/skills/xcodebuildmcp-cli</code>（三台机器）</td><td><span class="tag tag-removed">删除</span></td><td>本地 skill</td><td>工具卸载后失效</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>Claude/Global/hooks/mirror-config.sh</code></td><td><span class="tag tag-changed">修改</span></td><td>删 <code>EXCLUDED</code> 里的 <code>skills/xcodebuildmcp-cli</code></td><td>例外不再需要</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>Skills/maintain-agent-config/SKILL.md</code></td><td><span class="tag tag-changed">修改</span></td><td>删两处 <code>xcodebuildmcp-cli</code> 例外</td><td>同上</td><td class="numeric">7</td></tr>
+      <tr><td>iCloud <code>Skills/tart-macos-xcode-vm/SKILL.md</code></td><td><span class="tag tag-changed">修改</span></td><td>XcodeBuildMCP 的提法换成通用的宿主机构建命令</td><td>工具卸载</td><td class="numeric">7</td></tr>
+      <tr><td>三台机器的 Homebrew</td><td><span class="tag tag-removed">删除</span></td><td><code>brew uninstall xcodebuildmcp &amp;&amp; brew untap getsentry/xcodebuildmcp</code></td><td>替换完成</td><td class="numeric">7</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="design">
+  <h2>详细设计</h2>
+  <details open>
+    <summary>四个子命令</summary>
+    <div class="details-body">
+<pre><code>swift-xcode-build build    [--platform &lt;platform&gt;] [--workspace &lt;path&gt; | --project &lt;path&gt;] --scheme &lt;name&gt;
+                           [--configuration &lt;name&gt;] [--simulator &lt;name-or-udid&gt;] [--device &lt;name-or-udid&gt;]
+                           [--os &lt;version&gt;] [--arch &lt;architecture&gt;] [--derived-data-path &lt;path&gt;]
+                           [--for-testing] [--jobs &lt;count&gt;] [--warnings] [--output text|json] [--verbose]
+                           [-- &lt;xcodebuild arguments&gt;...]
+swift-xcode-build test     &lt;the build options above, without --for-testing&gt;
+                           [--only-testing &lt;identifier&gt;]... [--skip-testing &lt;identifier&gt;]... [--test-plan &lt;name&gt;]
+                           [--without-building] [--parallel-testing-workers &lt;count&gt;]
+swift-xcode-build schemes  [--workspace &lt;path&gt; | --project &lt;path&gt;] [--derived-data-path &lt;path&gt;] [--output text|json]
+swift-xcode-build app-path [--platform &lt;platform&gt;] [--workspace &lt;path&gt; | --project &lt;path&gt;] --scheme &lt;name&gt;
+                           [--configuration &lt;name&gt;] [--simulator &lt;name-or-udid&gt;] [--derived-data-path &lt;path&gt;]
+                           [--output text|json]</code></pre>
+      <ul>
+        <li><strong><code>--platform</code></strong>：<code>macos</code>（默认）、<code>mac-catalyst</code>、<code>ios</code>、<code>ios-simulator</code>、<code>tvos</code>、<code>tvos-simulator</code>、<code>watchos</code>、<code>watchos-simulator</code>、<code>visionos</code>、<code>visionos-simulator</code>。</li>
+        <li><strong>产物目录</strong>：<code>--derived-data-path</code> 原样交给 <code>-derivedDataPath</code>；不给就用 xcodebuild 的默认位置，工具不内置任何机器上的约定。</li>
+        <li><strong>结果包和日志</strong>：<code>&lt;DerivedData&gt;/Logs/swift-xcode-build/&lt;action&gt;-&lt;UTC 时间戳&gt;.xcresult</code> 与同名 <code>.log</code>，只留最近 10 次；没给产物目录时放 <code>$TMPDIR/swift-xcode-build/</code>。</li>
+        <li><strong>报告</strong>：默认精简文本；<code>--output json</code> 输出同一份内容（带 <code>schemaVersion</code>）；<code>--warnings</code> 才逐条列警告；<code>--verbose</code> 把原始日志实时写到 stderr。读不到结果包时打印日志最后 30 行。</li>
+        <li><strong>退出状态</strong>：沿用 xcodebuild 的；被信号终止为 128 + 信号编号；工具参数错误 64；启动不了 xcodebuild 等内部失败 70。结果包读不出来不改变退出状态。</li>
+        <li><strong>限核</strong>：<code>--jobs</code> → <code>-jobs</code>，<code>--parallel-testing-workers</code> → <code>-maximum-parallel-testing-workers</code>，由 <code>queued-build</code> 在受限机器上补。<code>--</code> 之后的参数追加在最后，显式写的优先。</li>
+        <li><strong><code>schemes</code></strong>：<code>ListCommand</code>；给了产物目录时用 <code>-IDECustomDerivedDataLocation=</code> 隔离。</li>
+        <li><strong><code>app-path</code></strong>：<code>-showBuildSettings</code>，取 <code>PRODUCT_TYPE</code> 为 application 的 target，打印 <code>TARGET_BUILD_DIR/FULL_PRODUCT_NAME</code>；多个时每行 <code>&lt;target&gt;: &lt;path&gt;</code>，一个都没有时退出 1。</li>
+      </ul>
+    </div>
+  </details>
+  <details>
+    <summary>平台到 destination 的对应与自动挑模拟器</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th><code>--platform</code></th><th>build</th><th>test</th></tr></thead>
+        <tbody>
+          <tr><td><code>macos</code></td><td><code>platform=macOS</code>（有 <code>--arch</code> 时加 <code>arch=</code>）</td><td>同左</td></tr>
+          <tr><td><code>mac-catalyst</code></td><td><code>platform=macOS,variant=Mac Catalyst</code></td><td>同左</td></tr>
+          <tr><td><code>ios</code> / <code>tvos</code> / <code>watchos</code> / <code>visionos</code></td><td>有 <code>--device</code> 用它，否则 <code>generic/platform=&lt;平台&gt;</code></td><td>必须给 <code>--device</code>，否则参数错误（64）</td></tr>
+          <tr><td><code>*-simulator</code></td><td><code>--simulator</code> 或自动挑</td><td>同左</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p><code>--simulator</code> / <code>--device</code> 的值匹配 <code>^[0-9A-Fa-f-]{25,}$</code> 时按 <code>id=</code>，否则按 <code>name=</code>，有 <code>--os</code> 时加 <code>OS=</code>。</p>
+      <p>自动挑：跑 <code>xcodebuild -showdestinations -scheme &lt;scheme&gt;</code>（带同一个 <code>-derivedDataPath</code>），在该平台有具体 <code>id</code>、不是占位项的模拟器里，按系统版本降序（数字分段比较）、同版本 iPhone 在前、其余保持 xcodebuild 的顺序，取第一台；报告里写明挑中的是哪台。一台都没有时报错并列出可用 destination。</p>
+<pre><code><span class="token-keyword">public struct</span> <span class="token-type">DestinationResolver</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public var</span> tool: <span class="token-type">XcodeBuildTool</span>
+    <span class="token-keyword">public func</span> resolve(_ request: <span class="token-type">DestinationRequest</span>, container: <span class="token-type">ProjectContainer</span>, scheme: <span class="token-type">String</span>,
+                        derivedDataPath: <span class="token-type">FilePath</span>?) <span class="token-keyword">async throws</span> -&gt; <span class="token-type">ResolvedDestination</span>
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">ResolvedDestination</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">public var</span> specifier: <span class="token-type">DestinationSpecifier</span>
+    <span class="token-keyword">public var</span> displayName: <span class="token-type">String</span>                     <span class="token-comment">// "iPhone 17 Pro (iOS 27.2)"</span>
+    <span class="token-keyword">public var</span> wasChosenAutomatically: <span class="token-type">Bool</span>
+}</code></pre>
+    </div>
+  </details>
+  <details>
+    <summary>请求类型</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">public struct</span> <span class="token-type">Platform</span>: <span class="token-type">RawRepresentable</span>, <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span>, <span class="token-type">CaseIterable</span> {
+    <span class="token-keyword">public var</span> rawValue: <span class="token-type">String</span>                       <span class="token-comment">// "macos", "ios-simulator", …</span>
+    <span class="token-keyword">public var</span> destinationPlatform: <span class="token-type">DestinationPlatform</span>
+    <span class="token-keyword">public var</span> isSimulator: <span class="token-type">Bool</span>
+    <span class="token-keyword">public var</span> isDevice: <span class="token-type">Bool</span>                          <span class="token-comment">// ios, tvos, watchos, visionos</span>
+}
+
+<span class="token-keyword">public enum</span> <span class="token-type">ActionKind</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">case</span> build(forTesting: <span class="token-type">Bool</span>)
+    <span class="token-keyword">case</span> test(withoutBuilding: <span class="token-type">Bool</span>)
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">DestinationRequest</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">public var</span> platform: <span class="token-type">Platform</span>
+    <span class="token-keyword">public var</span> simulator: <span class="token-type">String</span>?                      <span class="token-comment">// name or UDID</span>
+    <span class="token-keyword">public var</span> device: <span class="token-type">String</span>?                         <span class="token-comment">// name or UDID</span>
+    <span class="token-keyword">public var</span> operatingSystemVersion: <span class="token-type">String</span>?
+    <span class="token-keyword">public var</span> architecture: <span class="token-type">String</span>?
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">ActionRequest</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">public var</span> kind: <span class="token-type">ActionKind</span>
+    <span class="token-keyword">public var</span> container: <span class="token-type">ProjectContainer</span>             <span class="token-comment">// .automatic when neither --workspace nor --project</span>
+    <span class="token-keyword">public var</span> scheme: <span class="token-type">String</span>
+    <span class="token-keyword">public var</span> configuration: <span class="token-type">String</span>?
+    <span class="token-keyword">public var</span> destination: <span class="token-type">DestinationRequest</span>
+    <span class="token-keyword">public var</span> derivedDataPath: <span class="token-type">FilePath</span>?
+    <span class="token-keyword">public var</span> jobCount: <span class="token-type">Int</span>?
+    <span class="token-keyword">public var</span> parallelTestingWorkerCount: <span class="token-type">Int</span>?
+    <span class="token-keyword">public var</span> onlyTesting: [<span class="token-type">String</span>]
+    <span class="token-keyword">public var</span> skipTesting: [<span class="token-type">String</span>]
+    <span class="token-keyword">public var</span> testPlan: <span class="token-type">String</span>?
+    <span class="token-keyword">public var</span> additionalArguments: [<span class="token-type">String</span>]           <span class="token-comment">// everything after --</span>
+
+    <span class="token-keyword">public func</span> makeBuildCommand(destination: <span class="token-type">DestinationSpecifier</span>, resultBundlePath: <span class="token-type">FilePath</span>) -&gt; <span class="token-type">BuildCommand</span>
+}</code></pre>
+    </div>
+  </details>
+  <details>
+    <summary>运行产物、执行与退出状态</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">public struct</span> <span class="token-type">RunArtifactsLocation</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public static let</span> keptRunCount = <span class="token-number">10</span>
+    <span class="token-keyword">public init</span>(derivedDataPath: <span class="token-type">FilePath</span>?, temporaryDirectory: <span class="token-type">FilePath</span>)
+    <span class="token-keyword">public func</span> allocate(action: <span class="token-type">String</span>, at date: <span class="token-type">Date</span>) <span class="token-keyword">throws</span> -&gt; <span class="token-type">RunArtifacts</span>   <span class="token-comment">// creates the directory, prunes old runs</span>
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">RunArtifacts</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">public var</span> resultBundlePath: <span class="token-type">FilePath</span>              <span class="token-comment">// …/test-20261130T021500Z.xcresult</span>
+    <span class="token-keyword">public var</span> logPath: <span class="token-type">FilePath</span>                       <span class="token-comment">// …/test-20261130T021500Z.log</span>
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">ActionRunner</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public var</span> tool: <span class="token-type">XcodeBuildTool</span>                    <span class="token-comment">// executablePath from ExecutableLocator</span>
+    <span class="token-keyword">public var</span> echoesLog: <span class="token-type">Bool</span>                         <span class="token-comment">// --verbose</span>
+    <span class="token-keyword">public func</span> run(_ command: <span class="token-type">BuildCommand</span>, artifacts: <span class="token-type">RunArtifacts</span>) <span class="token-keyword">async throws</span> -&gt; <span class="token-type">ActionOutcome</span>
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">ActionOutcome</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">public var</span> terminationStatus: <span class="token-type">XcodeBuildTerminationStatus</span>
+    <span class="token-keyword">public var</span> duration: <span class="token-type">Duration</span>
+    <span class="token-keyword">public var</span> logTail: [<span class="token-type">String</span>]
+}</code></pre>
+      <ul>
+        <li>时间戳用 UTC 的 <code>yyyyMMdd'T'HHmmss'Z'</code>，同一秒冲突时追加 <code>-2</code>、<code>-3</code>；清理按文件名排序，只删本目录下符合命名的条目。</li>
+        <li><code>XcodeBuildTool.run(_:body:)</code> 在退出状态非 0 时抛 <code>commandFailed</code>；<code>ActionRunner</code> 接住它组成 <code>ActionOutcome</code>，不当成工具自身的失败。只有启动不了 xcodebuild、取消等才往上抛。</li>
+      </ul>
+    </div>
+  </details>
+  <details>
+    <summary>读结果包与报告格式</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">struct</span> <span class="token-type">ResultBundleReader</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">func</span> buildResults(at bundle: <span class="token-type">FilePath</span>) <span class="token-keyword">async throws</span> -&gt; <span class="token-type">BuildResults</span>
+    <span class="token-keyword">func</span> testSummary(at bundle: <span class="token-type">FilePath</span>) <span class="token-keyword">async throws</span> -&gt; <span class="token-type">TestSummary</span>
+}
+
+<span class="token-keyword">struct</span> <span class="token-type">Issue</span>: <span class="token-type">Decodable</span>, <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">var</span> issueType: <span class="token-type">String</span>
+    <span class="token-keyword">var</span> message: <span class="token-type">String</span>
+    <span class="token-keyword">var</span> targetName: <span class="token-type">String</span>?
+    <span class="token-keyword">var</span> sourceURL: <span class="token-type">String</span>?
+    <span class="token-keyword">var</span> className: <span class="token-type">String</span>?
+}
+
+<span class="token-keyword">struct</span> <span class="token-type">BuildResults</span>: <span class="token-type">Decodable</span>, <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">var</span> status: <span class="token-type">String</span>?
+    <span class="token-keyword">var</span> errorCount: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> warningCount: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> errors: [<span class="token-type">Issue</span>]
+    <span class="token-keyword">var</span> warnings: [<span class="token-type">Issue</span>]
+    <span class="token-keyword">var</span> analyzerWarnings: [<span class="token-type">Issue</span>]
+}
+
+<span class="token-keyword">struct</span> <span class="token-type">TestFailure</span>: <span class="token-type">Decodable</span>, <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">var</span> testName: <span class="token-type">String</span>
+    <span class="token-keyword">var</span> targetName: <span class="token-type">String</span>?
+    <span class="token-keyword">var</span> testIdentifierString: <span class="token-type">String</span>?
+    <span class="token-keyword">var</span> failureText: <span class="token-type">String</span>
+}
+
+<span class="token-keyword">struct</span> <span class="token-type">TestSummary</span>: <span class="token-type">Decodable</span>, <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">var</span> result: <span class="token-type">String</span>
+    <span class="token-keyword">var</span> totalTestCount: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> passedTests: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> failedTests: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> skippedTests: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> expectedFailures: <span class="token-type">Int</span>
+    <span class="token-keyword">var</span> testFailures: [<span class="token-type">TestFailure</span>]
+}</code></pre>
+      <p>经 swift-subprocess 跑 <code>/usr/bin/xcrun xcresulttool …</code>，继承 <code>DEVELOPER_DIR</code>。字段名以第 4 步录下的 27.2 与 26.6 fixture 为准，上面是按 <code>--schema</code> 写的初稿。</p>
+      <p>文本报告（失败时）：</p>
+<pre><code>** TEST FAILED ** exit 65 · 1m12s · App · Debug · iPhone 17 Pro (iOS 27.2, chosen automatically)
+error: Sources/App/LoginView.swift:42:17: cannot find 'session' in scope [App]
+warnings: 12 (pass --warnings to list them)
+tests: 120 passed, 2 failed, 3 skipped
+failed: AppTests/LoginTests/testInvalidPassword() — LoginTests.swift:44: XCTAssertEqual failed: ("401") is not equal to ("403")
+result: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.xcresult
+log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</code></pre>
+      <ul>
+        <li>成功时只有状态行、警告数、测试计数和两行路径。</li>
+        <li>JSON 对象：<code>schemaVersion</code>（1）、<code>action</code>、<code>succeeded</code>、<code>exitStatus</code>、<code>durationSeconds</code>、<code>scheme</code>、<code>configuration</code>、<code>destination</code>、<code>errors[]</code>、<code>warnings[]</code>（仅 <code>--warnings</code> 时有内容，计数总是给）、<code>tests</code>（只在 test 时有）、<code>resultBundlePath</code>、<code>logPath</code>、<code>logTail</code>（只在没有结果包时有）。改字段要升 <code>schemaVersion</code>。</li>
+        <li>路径在当前目录之内时显示相对路径，否则显示绝对路径。</li>
+      </ul>
+    </div>
+  </details>
+  <details>
+    <summary>机器上的配套改动（第 7 步）与非目标</summary>
+    <div class="details-body">
+      <ul>
+        <li><code>queued-build.sh</code>：限核与 hook 认 <code>swift-xcode-build build|test</code>，<code>schemes</code>、<code>app-path</code>、<code>--help</code> 放行；公司那台的大工程照样拒绝（退出码 77）；删 <code>xcodebuildmcp</code> 的两处分支。</li>
+        <li>全局指令 <code>Shared.md</code>：第一级回退改为 <code>swift-xcode-build</code>，<code>queued-build</code> 示例与 <code>sim-use</code> 一句同步改；改完 render 再 check。</li>
+        <li><code>xcode-build-and-test</code> skill：第一级换新工具，用法放进 <code>references/swift-xcode-build-cli.md</code>；删本地 skill <code>xcodebuildmcp-cli</code> 及为它设的例外；<code>tart-macos-xcode-vm</code> 的提法改成通用的宿主机构建命令。</li>
+        <li>三台机器运行 <code>Install swift-xcode-build.command</code>，之后卸载 XcodeBuildMCP 并 untap。</li>
+      </ul>
+      <p><strong>非目标</strong>：</p>
+      <ul>
+        <li>不做装到模拟器并启动、启动 macOS app；需要时用 <code>xcrun simctl install</code> / <code>launch</code> 或 <code>open</code>。</li>
+        <li>不做 UI 自动化、截图、日志采集、调试器、脚手架（已由 <code>sim-use</code>、<code>llmdb</code> 等取代）。</li>
+        <li>不做 MCP server 模式；不做会话默认值或项目配置文件。</li>
+        <li>不包装 SwiftPM 的 <code>swift build</code> / <code>swift test</code>。</li>
+        <li>不经构建槽位转发；从槽位副本映射回 worktree 路径不在本次范围。</li>
+        <li>不做 clean、purge、archive、export。</li>
+        <li>不改 <code>XcodeBuild</code> 模块的公开 API，结果包模型不公开。</li>
+        <li>不删 RuntimeViewer 的 <code>.xcodebuildmcp/config.yaml</code>；不打 tag、不发版。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="research">
+  <h2>调研</h2>
+  <details>
+    <summary>查证过的事实与待验证的推测</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>上游改名</strong>：MobileBuildMCP 2.7.1 的 CHANGELOG；新 formula <code>getsentry/xcodebuildmcp/mobilebuildmcp</code>，命令 <code>mobilebuildmcp</code>。本机是 2.7.0。</li>
+        <li><strong>使用统计</strong>：95 个项目目录的对话记录里，<code>macos build</code> 245、<code>simulator build</code> 154、<code>macos test</code> 134、<code>list-schemes</code> 15、<code>device build</code> 14、<code>get-app-path</code> 12、<code>simulator test</code> 10、<code>build-and-run</code> 8、<code>swift-package</code> 7、<code>debugging attach</code> 2，UI 自动化等为 0。</li>
+        <li><strong>queued-build</strong>：对 <code>xcodebuildmcp</code> 用 <code>--json extraArgs</code> 限核、<code>swift-package</code> 无法限核；<code>startsBuild</code> 认 <code>build|build-and-run|test</code>；build-slot 不转发 <code>xcodebuildmcp</code>。</li>
+        <li><strong>本库</strong>：<code>XcodeBuildTool.executablePath</code> 默认 <code>/usr/bin/xcodebuild</code>；<code>BuildCommand.resultBundlePath</code> 路径已存在时 xcodebuild 报错；<code>ShowBuildSettingsCommand</code>、<code>ShowDestinationsCommand</code> 支持 <code>derivedDataPath</code>；动作命令保留最后 50 行日志；日志不解析成结构化事件。</li>
+        <li><strong>xcresulttool</strong>（Xcode 27.2）：<code>get build-results</code> 给出状态、错误/警告计数与 <code>Issue</code> 数组；<code>get test-results summary</code> 给出计数与 <code>testFailures</code>，用 FormMaster 的真实结果包验证过。只 build 不带 <code>-resultBundlePath</code> 时不生成结果包。</li>
+        <li><strong>查询写 DerivedData</strong>：<code>-list</code>、<code>-showBuildSettings</code>、<code>-showdestinations</code> 会写默认 DerivedData；<code>-derivedDataPath</code> 必须配 <code>-scheme</code>，<code>-list</code> 改用 <code>-IDECustomDerivedDataLocation=</code>。</li>
+        <li><strong>build-slot</strong>：不带 <code>/</code> 的未知命令原地运行；脚本模式只拦经 <code>PATH</code> 找到的 <code>xcodebuild</code>，并设 <code>BUILD_SLOT_DIRECTORY</code>、<code>BUILD_SLOT_WORKTREE</code>。</li>
+        <li><strong>XcodeBuildMCP 项目配置</strong>：只有 RuntimeViewer 提交了 <code>.xcodebuildmcp/config.yaml</code>。</li>
+      </ul>
+      <div class="callout callout-warning">
+        <p class="callout-title">推测，待验证</p>
+        <ul>
+          <li><code>Issue.sourceURL</code> 的行列号可能从 0 开始；test 结果包也能用 <code>get build-results</code> 读出构建错误；26.6 字段与 27.2 一致（第 4 步）。</li>
+          <li><code>generic/platform=iOS Simulator</code> 会把 <code>ARCHS</code> 里的架构都编一遍（第 2 步）。</li>
+        </ul>
+      </div>
+    </div>
+  </details>
+</section>
+
+<section id="alternatives">
+  <h2>替代方案</h2>
+  <details>
+    <summary>评估过但放弃的 8 条路径</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>升级到 MobileBuildMCP</strong>：配套要改的一样多，还要继续依赖大部分用不到的 Node 应用，下次改名或改 schema 再跟一次。否。</li>
+        <li><strong>只用 <code>xcodebuild | xcsift</code></strong>：不会选设备、不存结果包；测试摘要有过误报，退出码要靠 <code>${PIPESTATUS[0]}</code>。适合兜底，不当第一级。否。</li>
+        <li><strong>自己解析日志文本</strong>：日志格式没有契约，xcsift 的误报就是这么来的；结果包有带版本的 schema。否。</li>
+        <li><strong>另建独立仓库</strong>：agent 起初推荐，用户选择放进本包；方案因此把约定留在调用方。</li>
+        <li><strong>写成 shell 脚本</strong>：JSON 解码、排序、清理在 zsh 里难写难测，也用不上本库的类型。否。</li>
+        <li><strong>结果包模型做成公开 API</strong>：<code>xcresulttool</code> 不是 xcodebuild，要先定长期稳定的类型。暂缓。</li>
+        <li><strong>内置默认产物目录</strong>：会把机器上的约定写进公开工具；经 ssh 远端构建时拿不到本机环境变量，会落回默认 DerivedData。否。</li>
+        <li><strong>模拟器 build 默认用 generic destination</strong>：会多编一套架构。否，自动挑一台具体模拟器。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="impact">
+  <h2>影响</h2>
+  <ul>
+    <li><strong>源码兼容性</strong>：纯新增，<code>XcodeBuild</code> 公开 API 不变。包多了 swift-argument-parser 依赖，依赖方解析时会拉进 <code>Package.resolved</code>，但不会编译它。命令行本身是契约，改子命令、选项、退出状态或 JSON 字段都算破坏性变化。</li>
+    <li><strong>ABI</strong>：不适用 —— 本库以 SPM 源码分发，使用方每次重新编译。</li>
+    <li><strong>下游</strong>：<code>XcodeBuildTests</code> 改依赖 <code>TestingSupport</code>；目前没有仓库依赖本包；第 7 步之前两套工具并存，agent 照旧用 XcodeBuildMCP；RuntimeViewer 的旧配置卸载后失去作用。</li>
+    <li><strong>文档</strong>：README 加「命令行工具」一节；新增使用指南 <code>Guides/CommandLineTool.md</code>；实现说明是否追加在落地时判断。</li>
+    <li><strong>演进策略</strong>：没有被替代的旧 API；命令行在 0.x 期间可调整但要同批更新指南与 skill；JSON 以 <code>schemaVersion</code> 区分；是否打 0.1.0 由用户另定。</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2>落地步骤</h2>
+  <ol start="0">
+    <li><strong>提案入库</strong>：两个 README 登记 <code>draft</code>。无代码变化。</li>
+    <li><strong>骨架</strong>：<code>Package.swift</code>、根命令、选项组结构、<code>TestingSupport</code> 移动。行为：<code>rootCommandListsFourSubcommands</code>、<code>versionOptionPrintsPackageVersion</code>、<code>workspaceAndProjectTogetherIsAUsageError</code>、<code>existingXcodeBuildTestsStillPassWithSharedFake</code>。</li>
+    <li><strong>请求与选设备</strong>：<code>Platform</code>、<code>DestinationResolver</code>、<code>ActionRequest</code>。行为：<code>macOSPlatformRendersPlatformMacOSDestination</code>、<code>architectureOptionAddsArchKey</code>、<code>macCatalystPlatformRendersMacCatalystVariant</code>、<code>deviceBuildWithoutDeviceUsesGenericDestination</code>、<code>deviceTestWithoutDeviceIsAUsageError</code>、<code>simulatorValueThatLooksLikeUDIDRendersIdentifier</code>、<code>simulatorNameWithOSVersionRendersNameAndOS</code>、<code>simulatorWithoutNamePicksNewestOperatingSystem</code>、<code>automaticSimulatorChoicePrefersIPhoneOnTies</code>、<code>noMatchingSimulatorListsAvailableDestinations</code>、<code>jobsOptionsRenderJobsAndParallelTestingWorkers</code>、<code>argumentsAfterTerminatorAreAppendedLast</code>、<code>testFilteringOptionsRenderOnlyAndSkipTesting</code>；另实测 <code>genericSimulatorDestinationBuildsEveryArchitecture</code>。</li>
+    <li><strong>执行、产物与退出状态</strong>：<code>ExecutableLocator</code>、<code>RunArtifactsLocation</code>、<code>ActionRunner</code>。行为：<code>xcodebuildIsFoundOnPathBeforeUsrBin</code>、<code>missingXcodebuildOnPathFallsBackToUsrBin</code>、<code>artifactsLiveUnderDerivedDataLogs</code>、<code>artifactsFallBackToTemporaryDirectoryWithoutDerivedData</code>、<code>sameSecondRunsGetDistinctNames</code>、<code>pruningKeepsTheNewestTenRuns</code>、<code>pruningLeavesUnrelatedFilesAlone</code>、<code>fullLogIsWrittenToLogFile</code>、<code>verboseEchoesLogToStandardError</code>、<code>exitStatusOfXcodebuildIsPropagated</code>、<code>signalTerminationMapsTo128PlusSignal</code>、<code>failingXcodebuildIsNotReportedAsToolFailure</code>。</li>
+    <li><strong>读结果包与报告</strong>：<code>ResultBundleReader</code>、<code>SourceLocation</code>、<code>ActionReport</code>、27.2 与 26.6 fixture。行为：<code>buildResultsDecodeFromXcode27Fixture</code>、<code>buildResultsDecodeFromXcode26Fixture</code>、<code>testSummaryDecodesFailuresAndCounts</code>、<code>sourceURLFragmentYieldsOneBasedLineAndColumn</code>、<code>pathsInsideWorkingDirectoryAreShownRelative</code>、<code>buildFailureReportListsErrorsWithLocationAndTarget</code>、<code>warningsAreCountedButListedOnlyWithFlag</code>、<code>testReportListsFailedTestsWithMessages</code>、<code>testActionThatFailsToBuildReportsBuildErrors</code>、<code>missingResultBundleFallsBackToLogTail</code>、<code>unreadableResultBundleKeepsExitStatusAndAddsNotice</code>、<code>jsonReportCarriesSchemaVersionAndAllFields</code>。</li>
+    <li><strong>schemes 与 app-path</strong>。行为：<code>schemesListsWorkspaceSchemes</code>、<code>schemesListsProjectTargetsAndConfigurations</code>、<code>schemesIsolatesDerivedDataWithUserDefault</code>、<code>appPathPrintsTargetBuildDirectoryAndProductName</code>、<code>appPathListsEveryApplicationTarget</code>、<code>appPathWithoutApplicationTargetFails</code>。</li>
+    <li><strong>端到端、安装与文档</strong>。行为：<code>realMacOSBuildFailureReportsCompilerError</code>、<code>realMacOSTestFailureReportsFailedTestAndExit65</code>、<code>realSimulatorBuildSucceedsWithAutomaticSimulator</code>、<code>installCommandLinksExecutableIntoLocalBin</code>；全部测试在 Xcode 27.2 与 26.6 下各跑一遍。</li>
+    <li><strong>切换 agent 工具链（仓库外）</strong>：先读 <code>maintain-agent-config</code> skill。行为：<code>queuedBuildAppendsJobsToSwiftXcodeBuildBuild</code>、<code>queuedBuildAppendsParallelTestingWorkersToTest</code>、<code>queuedBuildKeepsExplicitJobs</code>、<code>hookBlocksUnqueuedSwiftXcodeBuildTest</code>、<code>hookAllowsSwiftXcodeBuildSchemesAndAppPath</code>、<code>queuedBuildRefusesRemoteOnlyProjectOnCompanyMachine</code>、<code>renderedInstructionsPassCheck</code>；三台机器都能跑 <code>swift-xcode-build --version</code> 之后才卸载 XcodeBuildMCP。</li>
+  </ol>
+  <p>收尾判断：使用指南已计划；实现说明视第 4 步是否踩坑再定；「结果包」「运行产物目录」等术语落地时登记进术语表。</p>
+</section>
+
+<section id="log">
+  <h2>决策日志</h2>
+  <details>
+    <summary>5 条，最近一条：XcodeBuildMCP 保持 2.7.0、不升级</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="numeric">2026-11-30</td><td>Created as Draft</td><td>XcodeBuildMCP 改名为 MobileBuildMCP，而 agent 只用到它的 build、test 等少数功能，决定用本库写一个自用的命令行工具替代它</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>放进本包，不另建仓库</td><td>用户选择放进 swift-xcode-build。agent 曾建议独立仓库，以免公开库掺进机器上的约定；方案因此把产物目录、队列都留在调用方</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>命令名定为 <code>swift-xcode-build</code></td><td>用户选择，与包名一致；agent 曾提议 <code>apple-build</code> 以便与 <code>xcodebuild</code> 区分</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>第一版不做装到模拟器并启动</td><td>对话记录里 <code>build-and-run</code> 只用过 8 次，用户同意推迟</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>XcodeBuildMCP 保持 2.7.0、不升级</td><td>新工具落地后一次切换并卸载，配套只改一次；用户同意</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+</main>
+</div>
+</body>
+</html>
