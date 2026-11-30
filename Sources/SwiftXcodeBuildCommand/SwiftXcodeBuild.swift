@@ -11,8 +11,12 @@ struct SwiftXcodeBuild: AsyncParsableCommand {
             warnings, and failed tests that the result bundle records. They exit with xcodebuild's \
             exit status, or 128 plus the signal that ended it.
 
-            Other exit statuses: 64 for a mistake on the command line, 70 when the command itself \
-            failed, such as an xcodebuild that would not start.
+            report prints a run's saved report again without building; compare shows what changed \
+            between two runs. Name a run as latest, latest~N for the N-th before it, its name \
+            (test-20261130T021500Z), or the path of one of its files.
+
+            Other exit statuses: 64 for a mistake on the command line, 1 for a run that can't be \
+            found, 70 when the command itself failed, such as an xcodebuild that would not start.
             """,
         version: "0.1.0",
         subcommands: [
@@ -20,6 +24,8 @@ struct SwiftXcodeBuild: AsyncParsableCommand {
             TestSubcommand.self,
             SchemesSubcommand.self,
             AppPathSubcommand.self,
+            ReportSubcommand.self,
+            CompareSubcommand.self,
         ]
     )
 }

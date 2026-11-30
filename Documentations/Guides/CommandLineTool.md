@@ -27,7 +27,7 @@ swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-
 
 不给 `--workspace` / `--project` 时，xcodebuild 用当前目录里的那个（有 `Package.swift` 的目录按 workspace 打开）。`swift-xcode-build <子命令> --help` 列出全部选项。
 
-## 四个子命令
+## 子命令
 
 | 子命令 | 做什么 | 主要选项 |
 |---|---|---|
@@ -35,10 +35,12 @@ swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-
 | `test` | 测试 scheme，另报告测试计数和失败的测试 | `--only-testing`、`--skip-testing`（可重复）、`--test-plan`、`--without-building`、`--parallel-testing-workers` |
 | `schemes` | 列出 scheme；工程另列 target 和 configuration | `--derived-data-path` |
 | `app-path` | 打印构建出的 app 在哪 | 与 `build` 相同的工程、平台、configuration、产物目录选项 |
+| `report [<运行>]` | 不重新构建，再打印一次某次运行的报告 | `--warnings`、`--timing`、`--output`、`--derived-data-path` |
+| `compare [<较早> [<较新>]]` | 两次运行之间变了什么 | `--timing`、`--output`、`--derived-data-path` |
 
 `build` 和 `test` 总是带上 `-skipPackagePluginValidation` 和 `-skipMacroValidation`：没人值守的构建回答不了 Xcode「信任并启用」的提示，依赖包里没被信任过的宏会让构建直接失败。只有 Xcode 默认设置里已经关了校验的机器（`IDESkipMacroFingerprintValidation`）不带也能编过，工具不依赖这一点。
 
-`build` 和 `test` 共有：`--scheme`（必填）、`--configuration`（不给就用 scheme 的）、`--derived-data-path`、`--jobs`、`--warnings`、`--verbose`、`--output text|json`。`--` 之后的参数原样追加在 xcodebuild 命令行的最后；xcodebuild 对同一选项取最后一次，所以这里写的优先。
+`build` 和 `test` 共有：`--scheme`（必填）、`--configuration`（不给就用 scheme 的）、`--derived-data-path`、`--jobs`、`--warnings`、`--verbose`、`--timing`、`--output text|json`。`--` 之后的参数原样追加在 xcodebuild 命令行的最后；xcodebuild 对同一选项取最后一次，所以这里写的优先。
 
 ## 平台与选设备
 
@@ -60,10 +62,48 @@ swift-xcode-build app-path --scheme App --platform ios-simulator --derived-data-
 ## 产物目录、结果包和日志
 
 - `--derived-data-path` 原样交给 `-derivedDataPath`。**不给就是 xcodebuild 的默认位置**——工具不内置任何机器上的路径约定，要隔离就显式传。
-- 每次 `build` / `test` 都新建一个结果包，完整日志存在旁边：`<产物目录>/Logs/swift-xcode-build/<action>-<UTC 时间>.xcresult` 和同名 `.log`，例如 `test-20261130T021500Z.xcresult`。同一秒的第二次运行名字后加 `-2`。
+- 每次 `build` / `test` 都新建一个结果包，完整日志和报告存在旁边：`<产物目录>/Logs/swift-xcode-build/<action>-<UTC 时间>.xcresult`、同名 `.log` 与 `.json`，例如 `test-20261130T021500Z.xcresult`。同一秒的第二次运行名字后加 `-2`。
 - 这个目录只保留最近 10 次运行；新运行开始前删掉更早的。只删符合这个命名的条目，别的文件不动。
 - 没给 `--derived-data-path` 时，这个目录在 `$TMPDIR/swift-xcode-build/`。
 - `schemes` 给了 `--derived-data-path` 时用 user default `IDECustomDerivedDataLocation` 隔离：`-list` 也会解析 package、写 DerivedData，但 xcodebuild 只在有 `-scheme` 时才接受 `-derivedDataPath`。
+
+## 回看与对比：`report`、`compare`
+
+每次 `build` / `test` 结束时把完整报告存成 `<运行名>.json`，与结果包、日志放在一起（警告总是全量，算过耗时就带上），随同一次运行一起清理。所以不必重新构建就能：
+
+```bash
+swift-xcode-build report --derived-data-path <目录>                     # 最近一次运行
+swift-xcode-build report latest~1 --warnings --derived-data-path <目录>  # 前一次，逐条列警告
+swift-xcode-build report test-20261130T021500Z --timing --output json --derived-data-path <目录>
+swift-xcode-build compare --derived-data-path <目录>                    # 最近一次对比同动作、同 scheme 的上一次
+swift-xcode-build compare build-20261130T020000Z latest --timing --derived-data-path <目录>
+```
+
+- **怎么指一次运行**：`latest`（默认）、`latest~N`（往前第 N 次，不分动作）、运行名，或该次运行任一文件（`.xcresult`、`.log`、`.json`）的路径——路径可以在别的目录里。运行所在的目录照 `build` 的规则由 `--derived-data-path` 决定，所以要传构建时用的那个。
+- **`compare` 不给较早的那次时**，找较新那次之前、动作和 scheme 都相同的最近一次；找不到就报错并提示点名。
+- **`compare` 怎么判断「同一条」**：错误和警告看消息加文件，不看行号（改代码后行号会挪）；测试看 `-only-testing` 写法的名字。较新那次没跑测试（例如编译失败）时，不说哪些测试「恢复通过」。
+- **文本形式**：两次运行的名字与结果、耗时变化、错误数（`fixed:` / `new:`）、警告数（`new:` / `gone:`）、测试计数（`now failing:` / `now passing:`）；加 `--timing` 时再列前 10 个 target 的任务耗时变化，某一次没列到的写 `–`。
+- **JSON 形式**：`schemaVersion`、`older` / `newer`（`run`、`action`、`scheme`、`succeeded`、`exitStatus`、`durationSeconds`）、`errors` / `warnings`（各有 `gone`、`new`）、`tests`（`nowFailing`、`nowPassing`）、`targets`（`name`、`olderSeconds`、`newerSeconds`）。
+- **退出状态**：打印成功就是 0（`report` 不沿用那次运行的退出状态）；找不到运行或没有存下的报告是 1。
+
+## 耗时：`--timing`
+
+`build`、`test`、`report`、`compare` 都接受 `--timing`。数据来自结果包的构建日志（`xcrun xcresulttool get log --type build`）：每个任务的标题、开始时间、耗时，以及命令详情里的 `(in target 'X' from project 'Y')`。不替换构建服务，也不解析 `.xcactivitylog`。
+
+```text
+timing: 1m23s building, 6m52s in 3429 tasks, 5.0× at once
+slowest targets:
+  SFSymbols: 52.1s in 12 tasks, spanning 1m00s
+slowest tasks:
+  25.5s Compiling SFSymbols+SystemSymbolName.swift [SFSymbols]
+```
+
+- 第一行：构建耗时（日志根节点的时长）、所有任务耗时之和与任务数、平均同时跑几个任务（两者之比）。
+- **target 按任务耗时之和排序**，附任务数和首尾跨度（从第一个任务开始到最后一个结束，包含等依赖的时间）。不属于任何 target 的任务（例如 `Build stat cache`）只算进第一行。
+- 各列前 10 个；不到 0.05 秒的不列——增量构建里这样的任务有几十个。
+- 只统计日志顶层的任务，批量编译下面逐文件的子节点不重复计。
+- 结果包里没有依赖图、关键路径和缓存命中，所以这些不报。
+- 读不到构建日志时加一行 `note: no timing: …`，不改退出状态。
 
 ## 报告
 
@@ -104,6 +144,8 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 | `tests` | `total`、`passed`、`failed`、`skipped`、`expectedFailures`、`failures`（每条 `test`、`message`、`file`、`line`，没有位置时后两项为 `null`）；build 时、以及测试因编译失败没跑时为 `null` |
 | `resultBundlePath`、`logPath` | 没有结果包时 `resultBundlePath` 为 `null` |
 | `logExcerpt` | 没有时为 `null`；有时是 `{"kind": "errorLines" 或 "lastLines", "lines": [...]}`，同文本报告里的日志摘录 |
+| `signal` | 被信号终止时的信号编号，否则 `null` |
+| `timing` | 没要 `--timing` 时为 `null`；有时是 `buildSeconds`、`taskSeconds`、`taskCount`、`parallelism`、`slowestTargets`（每项 `name`、`taskSeconds`、`taskCount`、`spanSeconds`）、`slowestTasks`（每项 `title`、`target`、`seconds`），秒数保留两位小数 |
 | `notices` | 同文本报告里的 `note:` 行 |
 
 `schemes --output json` 打印 `name`、`kind`（`project` 或 `workspace`）、`schemes`，工程另有 `targets`、`configurations`；`app-path --output json` 打印 `{"target", "path"}` 的数组。
@@ -115,7 +157,7 @@ log: /DerivedData/Logs/swift-xcode-build/test-20261130T021500Z.log
 | xcodebuild 的退出状态 | `build`、`test` 跑完了（成功是 0；构建或测试失败通常是 65；用法错误 64） |
 | 128 + 信号编号 | xcodebuild 被信号终止，与 shell 的写法一致 |
 | 64 | 本工具的参数错误 |
-| 1 | `app-path` 的 scheme 不构建任何 app |
+| 1 | `app-path` 的 scheme 不构建任何 app；`report` / `compare` 找不到运行或没有存下的报告 |
 | 查询失败时 xcodebuild 的退出状态 | `schemes`、`app-path`、自动挑模拟器时的查询失败 |
 | 70 | 工具自身失败：启动不了 xcodebuild、没有可挑的模拟器、写不了产物目录等 |
 

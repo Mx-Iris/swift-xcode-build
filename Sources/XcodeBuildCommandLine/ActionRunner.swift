@@ -53,6 +53,9 @@ package struct ActionRunner: Sendable {
     /// as standard error; `nil` for no announcement.
     package var statusDestination: FileDescriptor?
 
+    /// Whether to read where the build spent its time (`--timing`).
+    package var readsTiming: Bool
+
     /// The time a run's files are named after.
     package var currentDate: @Sendable () -> Date
 
@@ -62,6 +65,7 @@ package struct ActionRunner: Sendable {
         temporaryDirectory: FilePath,
         logEchoDestination: FileDescriptor? = nil,
         statusDestination: FileDescriptor? = nil,
+        readsTiming: Bool = false,
         currentDate: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.tool = tool
@@ -69,6 +73,7 @@ package struct ActionRunner: Sendable {
         self.temporaryDirectory = temporaryDirectory
         self.logEchoDestination = logEchoDestination
         self.statusDestination = statusDestination
+        self.readsTiming = readsTiming
         self.currentDate = currentDate
     }
 
@@ -103,6 +108,14 @@ package struct ActionRunner: Sendable {
         // Without diagnostics to explain a failure, the end of the log is the best explanation there is.
         if !report.succeeded && report.errors.isEmpty && report.testFailures.isEmpty {
             report.logExcerpt = outcome.excerpt
+        }
+        if readsTiming {
+            await resultBundleReader.addTiming(to: &report)
+        }
+        do {
+            try report.savedJSON().write(to: URL(filePath: artifacts.reportPath.string))
+        } catch {
+            report.notices.append("the report could not be saved: \(error)")
         }
         return report
     }

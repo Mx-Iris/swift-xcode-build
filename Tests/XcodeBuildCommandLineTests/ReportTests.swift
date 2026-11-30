@@ -187,8 +187,8 @@ struct `The report` {
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
 
         #expect(Set(object.keys) == [
-            "schemaVersion", "action", "succeeded", "exitStatus", "durationSeconds", "scheme", "configuration", "destination",
-            "errors", "warningCount", "warnings", "tests", "resultBundlePath", "logPath", "logExcerpt", "notices",
+            "schemaVersion", "action", "succeeded", "exitStatus", "signal", "durationSeconds", "scheme", "configuration", "destination",
+            "errors", "warningCount", "warnings", "tests", "resultBundlePath", "logPath", "logExcerpt", "notices", "timing",
         ])
         #expect(object["schemaVersion"] as? Int == 1)
         #expect(object["action"] as? String == "test")
@@ -208,6 +208,8 @@ struct `The report` {
         #expect(failure["file"] as? String == "/Work/App/Tests/LoginTests.swift")
         #expect(failure["line"] as? Int == 44)
         #expect(object["logExcerpt"] is NSNull)
+        #expect(object["signal"] is NSNull)
+        #expect(object["timing"] is NSNull)
     }
 
     @Test func `the error lines of the log are shown under their own heading, in text and in JSON`() throws {

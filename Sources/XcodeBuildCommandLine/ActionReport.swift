@@ -1,4 +1,4 @@
-import Foundation
+package import Foundation
 package import System
 package import XcodeBuild
 
@@ -115,6 +115,9 @@ package struct ActionReport: Sendable, Hashable {
     /// such as a result bundle that could not be read.
     package var notices: [String]
 
+    /// Where the build spent its time; only when asked for (`--timing`).
+    package var timing: BuildTiming?
+
     package init(
         kind: ActionKind,
         scheme: String,
@@ -130,7 +133,8 @@ package struct ActionReport: Sendable, Hashable {
         resultBundlePath: FilePath? = nil,
         logPath: FilePath,
         logExcerpt: LogExcerpt? = nil,
-        notices: [String] = []
+        notices: [String] = [],
+        timing: BuildTiming? = nil
     ) {
         self.kind = kind
         self.scheme = scheme
@@ -147,6 +151,12 @@ package struct ActionReport: Sendable, Hashable {
         self.logPath = logPath
         self.logExcerpt = logExcerpt
         self.notices = notices
+        self.timing = timing
+    }
+
+    /// The name of the run, from its log: `test-20261130T021500Z`.
+    package var runName: String {
+        logPath.stem ?? logPath.string
     }
 
     package var succeeded: Bool {
@@ -219,6 +229,9 @@ package struct ActionReportRenderer: Sendable {
         case nil:
             break
         }
+        if let timing = report.timing {
+            lines += Self.timingLines(timing)
+        }
         if let resultBundlePath = report.resultBundlePath {
             lines.append("result: " + resultBundlePath.string)
         }
@@ -236,6 +249,37 @@ package struct ActionReportRenderer: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try encoder.encode(value), as: UTF8.self) + "\n"
+    }
+
+    /// The timing section of a text report.
+    static func timingLines(_ timing: BuildTiming) -> [String] {
+        var lines = [
+            "timing: \(describe(seconds: timing.buildSeconds)) building, \(describe(seconds: timing.taskSeconds)) in \(timing.taskCount) tasks, "
+                + "\(oneDecimal(timing.parallelism))× at once",
+        ]
+        if !timing.slowestTargets.isEmpty {
+            lines.append("slowest targets:")
+            lines += timing.slowestTargets.map {
+                "  \($0.name): \(describe(seconds: $0.taskSeconds)) in \($0.taskCount) \($0.taskCount == 1 ? "task" : "tasks"), spanning \(describe(seconds: $0.spanSeconds))"
+            }
+        }
+        if !timing.slowestTasks.isEmpty {
+            lines.append("slowest tasks:")
+            lines += timing.slowestTasks.map { task in
+                "  \(describe(seconds: task.seconds)) \(task.title)" + (task.targetName.map { " [\($0)]" } ?? "")
+            }
+        }
+        return lines
+    }
+
+    static func describe(seconds: Double) -> String {
+        describe(.milliseconds(Int((seconds * 1000).rounded())))
+    }
+
+    /// One decimal place, without `String(format:)`.
+    static func oneDecimal(_ value: Double) -> String {
+        let tenths = Int((value * 10).rounded())
+        return "\(tenths / 10).\(abs(tenths % 10))"
     }
 
     private func statusLine(_ report: ActionReport) -> String {
@@ -287,8 +331,7 @@ package struct ActionReportRenderer: Sendable {
         let components = duration.components
         let seconds = Double(components.seconds) + Double(components.attoseconds) / 1e18
         if seconds < 60 {
-            let tenths = Int((seconds * 10).rounded())
-            return "\(tenths / 10).\(tenths % 10)s"
+            return oneDecimal(seconds) + "s"
         }
         let wholeSeconds = Int(seconds)
         if wholeSeconds < 3600 {
@@ -302,24 +345,54 @@ package struct ActionReportRenderer: Sendable {
     }
 }
 
-/// The JSON form of a report. Its fields are part of the command's contract;
-/// changing them means raising ``ActionReportRenderer/schemaVersion``.
-struct ActionReportJSON: Encodable {
-    struct Destination: Encodable {
+/// The JSON form of a report, which is also how a run saves its report.
+/// Its fields are part of the command's contract; changing them means
+/// raising ``ActionReportRenderer/schemaVersion``.
+struct ActionReportJSON: Codable {
+    struct Destination: Codable {
         var specifier: String
         var name: String
         var chosenAutomatically: Bool
     }
 
-    struct Issue: Encodable {
+    struct Issue: Codable {
         var message: String
         var file: String?
         var line: Int?
         var column: Int?
         var target: String?
+
+        init(_ issue: ReportedIssue) {
+            message = issue.message
+            file = issue.location?.path.string
+            line = issue.location?.line
+            column = issue.location?.column
+            target = issue.targetName
+        }
+
+        var reportedIssue: ReportedIssue {
+            ReportedIssue(
+                message: message,
+                location: file.map { SourceLocation(path: FilePath($0), line: line, column: column) },
+                targetName: target
+            )
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case message, file, line, column, target
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(message, forKey: .message)
+            try container.encodeIfPresent(file, forKey: .file)
+            try container.encodeIfPresent(line, forKey: .line)
+            try container.encodeIfPresent(column, forKey: .column)
+            try container.encodeIfPresent(target, forKey: .target)
+        }
     }
 
-    struct Failure: Encodable {
+    struct Failure: Codable {
         var test: String
         var message: String
         var file: String?
@@ -329,6 +402,21 @@ struct ActionReportJSON: Encodable {
             case test, message, file, line
         }
 
+        init(_ failure: TestFailure) {
+            test = failure.identifier
+            message = failure.failureText
+            file = failure.location?.path.string
+            line = failure.location?.line
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            test = try container.decode(String.self, forKey: .test)
+            message = try container.decode(String.self, forKey: .message)
+            file = try container.decodeIfPresent(String.self, forKey: .file)
+            line = try container.decodeIfPresent(Int.self, forKey: .line)
+        }
+
         func encode(to encoder: any Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(test, forKey: .test)
@@ -336,15 +424,13 @@ struct ActionReportJSON: Encodable {
             try container.encode(file, forKey: .file)
             try container.encode(line, forKey: .line)
         }
+
+        var testFailure: TestFailure {
+            TestFailure(testName: test, failureText: message, location: file.map { SourceLocation(path: FilePath($0), line: line) })
+        }
     }
 
-    struct Excerpt: Encodable {
-        /// `errorLines` or `lastLines`.
-        var kind: String
-        var lines: [String]
-    }
-
-    struct Tests: Encodable {
+    struct Tests: Codable {
         var total: Int
         var passed: Int
         var failed: Int
@@ -353,10 +439,92 @@ struct ActionReportJSON: Encodable {
         var failures: [Failure]
     }
 
+    struct Excerpt: Codable {
+        /// `errorLines` or `lastLines`.
+        var kind: String
+        var lines: [String]
+    }
+
+    struct Timing: Codable {
+        struct Target: Codable {
+            var name: String
+            var taskSeconds: Double
+            var taskCount: Int
+            var spanSeconds: Double
+        }
+
+        struct Task: Codable {
+            var title: String
+            var target: String?
+            var seconds: Double
+
+            private enum CodingKeys: String, CodingKey {
+                case title, target, seconds
+            }
+
+            init(title: String, target: String?, seconds: Double) {
+                self.title = title
+                self.target = target
+                self.seconds = seconds
+            }
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                title = try container.decode(String.self, forKey: .title)
+                target = try container.decodeIfPresent(String.self, forKey: .target)
+                seconds = try container.decode(Double.self, forKey: .seconds)
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(title, forKey: .title)
+                try container.encode(target, forKey: .target)
+                try container.encode(seconds, forKey: .seconds)
+            }
+        }
+
+        var buildSeconds: Double
+        var taskSeconds: Double
+        var taskCount: Int
+        var parallelism: Double
+        var slowestTargets: [Target]
+        var slowestTasks: [Task]
+
+        init(_ timing: BuildTiming) {
+            buildSeconds = Self.rounded(timing.buildSeconds)
+            taskSeconds = Self.rounded(timing.taskSeconds)
+            taskCount = timing.taskCount
+            parallelism = Self.rounded(timing.parallelism)
+            slowestTargets = timing.slowestTargets.map {
+                Target(name: $0.name, taskSeconds: Self.rounded($0.taskSeconds), taskCount: $0.taskCount, spanSeconds: Self.rounded($0.spanSeconds))
+            }
+            slowestTasks = timing.slowestTasks.map { Task(title: $0.title, target: $0.targetName, seconds: Self.rounded($0.seconds)) }
+        }
+
+        var buildTiming: BuildTiming {
+            BuildTiming(
+                buildSeconds: buildSeconds,
+                taskSeconds: taskSeconds,
+                taskCount: taskCount,
+                slowestTargets: slowestTargets.map {
+                    BuildTiming.Target(name: $0.name, taskSeconds: $0.taskSeconds, taskCount: $0.taskCount, spanSeconds: $0.spanSeconds)
+                },
+                slowestTasks: slowestTasks.map { BuildTiming.Task(title: $0.title, targetName: $0.target, seconds: $0.seconds) }
+            )
+        }
+
+        /// Hundredths of a second are enough to compare and keep the JSON short.
+        static func rounded(_ value: Double) -> Double {
+            (value * 100).rounded() / 100
+        }
+    }
+
     var schemaVersion = ActionReportRenderer.schemaVersion
     var action: String
     var succeeded: Bool
     var exitStatus: Int32
+    /// The signal that ended xcodebuild, or `nil` when it exited.
+    var signal: Int32?
     var durationSeconds: Double
     var scheme: String
     var configuration: String?
@@ -369,21 +537,16 @@ struct ActionReportJSON: Encodable {
     var logPath: String
     var logExcerpt: Excerpt?
     var notices: [String]
+    var timing: Timing?
 
     init(report: ActionReport, listsWarnings: Bool) {
-        func issue(_ reported: ReportedIssue) -> Issue {
-            Issue(
-                message: reported.message,
-                file: reported.location?.path.string,
-                line: reported.location?.line,
-                column: reported.location?.column,
-                target: reported.targetName
-            )
-        }
         let components = report.duration.components
         action = report.kind.buildAction.rawValue
         succeeded = report.succeeded
         exitStatus = report.exitStatus
+        if case .signaled(let signal) = report.terminationStatus {
+            self.signal = signal
+        }
         durationSeconds = ((Double(components.seconds) + Double(components.attoseconds) / 1e18) * 10).rounded() / 10
         scheme = report.scheme
         configuration = report.configuration
@@ -392,9 +555,9 @@ struct ActionReportJSON: Encodable {
             name: report.destination.displayName,
             chosenAutomatically: report.destination.wasChosenAutomatically
         )
-        errors = report.errors.map(issue)
+        errors = report.errors.map(Issue.init)
         warningCount = report.warningCount
-        warnings = listsWarnings ? report.warnings.map(issue) : []
+        warnings = listsWarnings ? report.warnings.map(Issue.init) : []
         tests = report.tests.map { counts in
             Tests(
                 total: counts.total,
@@ -402,9 +565,7 @@ struct ActionReportJSON: Encodable {
                 failed: counts.failed,
                 skipped: counts.skipped,
                 expectedFailures: counts.expectedFailures,
-                failures: report.testFailures.map {
-                    Failure(test: $0.identifier, message: $0.failureText, file: $0.location?.path.string, line: $0.location?.line)
-                }
+                failures: report.testFailures.map(Failure.init)
             )
         }
         resultBundlePath = report.resultBundlePath?.string
@@ -418,11 +579,66 @@ struct ActionReportJSON: Encodable {
             }
         }
         notices = report.notices
+        timing = report.timing.map(Timing.init)
+    }
+
+    /// The report this JSON describes, as a saved run reads back.
+    var actionReport: ActionReport {
+        let kind: ActionKind = switch action {
+        case "build-for-testing": .build(forTesting: true)
+        case "test": .test(withoutBuilding: false)
+        case "test-without-building": .test(withoutBuilding: true)
+        default: .build(forTesting: false)
+        }
+        return ActionReport(
+            kind: kind,
+            scheme: scheme,
+            configuration: configuration,
+            destination: ResolvedDestination(
+                specifier: DestinationSpecifier(rawValue: destination.specifier),
+                displayName: destination.name,
+                wasChosenAutomatically: destination.chosenAutomatically
+            ),
+            terminationStatus: signal.map { .signaled($0) } ?? .exited(exitStatus),
+            duration: .milliseconds(Int((durationSeconds * 1000).rounded())),
+            errors: errors.map(\.reportedIssue),
+            warnings: warnings.map(\.reportedIssue),
+            warningCount: warningCount,
+            tests: tests.map { TestCounts(total: $0.total, passed: $0.passed, failed: $0.failed, skipped: $0.skipped, expectedFailures: $0.expectedFailures) },
+            testFailures: tests?.failures.map(\.testFailure) ?? [],
+            resultBundlePath: resultBundlePath.map { FilePath($0) },
+            logPath: FilePath(logPath),
+            logExcerpt: logExcerpt.map { $0.kind == "errorLines" ? .errorLines($0.lines) : .lastLines($0.lines) },
+            notices: notices,
+            timing: timing?.buildTiming
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, action, succeeded, exitStatus, durationSeconds, scheme, configuration, destination
-        case errors, warningCount, warnings, tests, resultBundlePath, logPath, logExcerpt, notices
+        case schemaVersion, action, succeeded, exitStatus, signal, durationSeconds, scheme, configuration, destination
+        case errors, warningCount, warnings, tests, resultBundlePath, logPath, logExcerpt, notices, timing
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        action = try container.decode(String.self, forKey: .action)
+        succeeded = try container.decode(Bool.self, forKey: .succeeded)
+        exitStatus = try container.decode(Int32.self, forKey: .exitStatus)
+        signal = try container.decodeIfPresent(Int32.self, forKey: .signal)
+        durationSeconds = try container.decode(Double.self, forKey: .durationSeconds)
+        scheme = try container.decode(String.self, forKey: .scheme)
+        configuration = try container.decodeIfPresent(String.self, forKey: .configuration)
+        destination = try container.decode(Destination.self, forKey: .destination)
+        errors = try container.decode([Issue].self, forKey: .errors)
+        warningCount = try container.decode(Int.self, forKey: .warningCount)
+        warnings = try container.decode([Issue].self, forKey: .warnings)
+        tests = try container.decodeIfPresent(Tests.self, forKey: .tests)
+        resultBundlePath = try container.decodeIfPresent(String.self, forKey: .resultBundlePath)
+        logPath = try container.decode(String.self, forKey: .logPath)
+        logExcerpt = try container.decodeIfPresent(Excerpt.self, forKey: .logExcerpt)
+        notices = try container.decode([String].self, forKey: .notices)
+        timing = try container.decodeIfPresent(Timing.self, forKey: .timing)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -431,9 +647,10 @@ struct ActionReportJSON: Encodable {
         try container.encode(action, forKey: .action)
         try container.encode(succeeded, forKey: .succeeded)
         try container.encode(exitStatus, forKey: .exitStatus)
+        // Optional values are written as null rather than left out, so every key is always there.
+        try container.encode(signal, forKey: .signal)
         try container.encode(durationSeconds, forKey: .durationSeconds)
         try container.encode(scheme, forKey: .scheme)
-        // Optional values are written as null rather than left out, so every key is always there.
         try container.encode(configuration, forKey: .configuration)
         try container.encode(destination, forKey: .destination)
         try container.encode(errors, forKey: .errors)
@@ -444,5 +661,18 @@ struct ActionReportJSON: Encodable {
         try container.encode(logPath, forKey: .logPath)
         try container.encode(logExcerpt, forKey: .logExcerpt)
         try container.encode(notices, forKey: .notices)
+        try container.encode(timing, forKey: .timing)
+    }
+}
+
+extension ActionReport {
+    /// The report a run saved as JSON.
+    package init(savedJSON data: Data) throws {
+        self = try JSONDecoder().decode(ActionReportJSON.self, from: data).actionReport
+    }
+
+    /// The report as a run saves it: JSON with every warning.
+    package func savedJSON() throws -> Data {
+        Data(try ActionReportRenderer.encode(ActionReportJSON(report: self, listsWarnings: true)).utf8)
     }
 }

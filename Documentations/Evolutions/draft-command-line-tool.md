@@ -114,6 +114,15 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 - `xcode-build-and-test` skill：第一级改为新工具，用法放进 `references/swift-xcode-build-cli.md`；隔离表、限核表同步。删掉本地 skill `xcodebuildmcp-cli`（Claude 与 Codex 两份），以及 `mirror-config.sh`、`maintain-agent-config` skill、`Codex.md` 里为它设的例外。`tart-macos-xcode-vm` skill 里的 XcodeBuildMCP 提法换成通用的宿主机构建命令。
 - 三台机器（两台 Mac Studio、MacBook）运行 `Install swift-xcode-build.command`，之后 `brew uninstall xcodebuildmcp && brew untap getsentry/xcodebuildmcp`。
 
+### 第二批：耗时分析、补看与对比（2026-11-30 追加）
+
+用户读了 Tuist 的文章《Teaching AI to Read Xcode Builds》后批准追加三项。文章的主路线是替换构建服务、截获 `SWBBuildService` 的 MessagePack 消息；本方案不走那条路，数据全部来自结果包：`xcrun xcresulttool get log --type build` 给出构建里每个任务的标题、开始时间、耗时、`TaskMetrics` 附件（`wcDuration`、`utime`、`stime`、`maxRSS`），以及命令详情里的 `(in target 'X' from project 'Y')`。Xcode 27.2 与 26.6 都有（实测夹具 package 一次构建 49 / 43 个任务）。
+
+- **`--timing`**（`build`、`test`、`report`、`compare` 都接受）：报告末尾加耗时一节——构建耗时（日志根节点的 `duration`）、任务耗时总和、并行度（两者之比）、按任务耗时总和排序的前 10 个 target（附任务数与首尾跨度）、前 10 个最慢的任务（附所属 target）。只统计日志的顶层任务，批量编译下面的逐文件子节点不重复计。读不到日志时加一行 `note:`，不改退出状态。
+- **每次运行把完整报告存下来**：`<运行名>.json`，与 `.xcresult`、`.log` 放在一起，内容就是 `--output json` 的报告（警告总是全量，算过耗时就带上），随同一次运行一起清理。JSON 多一个字段 `signal`（被信号终止时的信号编号，否则 `null`），读回来能还原 `INTERRUPTED`。
+- **`report [<运行>]`**：不重新构建，重新打印某次运行的报告，可加 `--warnings`、`--timing`、`--output json`。`<运行>` 是 `latest`（默认）、`latest~N`（往前第 N 次）、运行名（`test-20261130T021500Z`），或该次运行任一文件的路径；运行目录照 `build` 的规则由 `--derived-data-path` 定。存下的报告没有耗时而要 `--timing` 时，现读结果包。成功打印就退出 0。
+- **`compare [<较早> [<较新>]]`**：默认 `latest~1` 对 `latest`。列出状态与耗时的变化、修好的与新出现的错误、新增与消失的警告（按消息加文件判断同一条，行号会变所以不算）、新失败与恢复通过的测试；加 `--timing` 时另列前 10 个 target 的任务耗时变化。文本与 JSON 两种形式。
+
 ### 非目标
 
 - 不做装到模拟器并启动、启动 macOS app（`build-and-run`、`launch`）。第一版不做，需要时用 `xcrun simctl install` / `launch` 或 `open`。
@@ -156,6 +165,13 @@ swift-xcode-build app-path [--platform <platform>] [--workspace <path> | --proje
 | `Documentations/Guides/CommandLineTool.md` | 新增 | 使用指南：子命令、平台与选设备、结果包位置、报告格式与 JSON schema、退出状态 | 调用方契约 | 6 |
 | `Documentations/README.md`、`Documentations/Evolutions/README.md` | 修改 | 登记本提案与使用指南 | 索引 | 0、6 |
 | `Documentations/Glossary.md` | 修改 | 登记「结果包」「运行产物目录」等新术语 | 术语表 | 6 |
+| `Sources/XcodeBuildCommandLine/BuildTiming.swift` · `BuildLog`、`BuildLogSection`、`BuildTiming` | 新增 | 解码 `get log --type build`；按 target 汇总任务耗时，列最慢的 target 与任务（不到 0.05 秒的不列） | `--timing` | 8 |
+| `Sources/XcodeBuildCommandLine/RunComparison.swift` · `SavedReports`、`RunComparison`、`RunComparisonRenderer` | 新增 | 读回存下的报告、找同动作同 scheme 的上一次；比较两次运行并渲染 | `report`、`compare` | 8 |
+| `Sources/XcodeBuildCommandLine/RunArtifactsLocation.swift` · `RunArtifacts`、`RunReferenceError` | 修改 | 每次运行多一个 `.json`；列出运行、解析 `latest` / `latest~N` / 运行名 / 文件路径 | 回看与对比 | 8 |
+| `Sources/XcodeBuildCommandLine/ActionReport.swift` · `ActionReportJSON` | 修改 | 可解码、能还原成 `ActionReport`；加 `signal`、`timing` 字段；文本报告加耗时一节 | 存下的报告能读回 | 8 |
+| `Sources/XcodeBuildCommandLine/ActionRunner.swift` | 修改 | `readsTiming`；运行结束时存报告 | 同上 | 8 |
+| `Sources/SwiftXcodeBuildCommand/RunSubcommands.swift` · `ReportSubcommand`、`CompareSubcommand` | 新增 | 两个子命令；`build` / `test` 加 `--timing` | 入口 | 8 |
+| `Tests/XcodeBuildCommandLineTests/TimingAndRunTests.swift`、`Tests/Fixtures/Outputs/Xcode-*/log-build.json` | 新增 | 耗时、存下的报告、运行引用、对比的行为测试与两个版本的构建日志夹具 | 行为清单 | 8 |
 | iCloud `Repositories/Scripts/queued-build.sh` | 修改 | 限核（`--jobs`、`--parallel-testing-workers`）、`startsBuild`、拒绝大工程认 `swift-xcode-build`；删 `xcodebuildmcp` 分支 | 构建队列 | 7 |
 | iCloud `Repositories/Scripts/queued-build.md` | 修改 | 同步用法 | 文档 | 7 |
 | iCloud `AgentInstructions/Global/Shared.md` | 修改 | 第一级回退、`queued-build` 示例、`sim-use` 一句 | 全局指令（改完 render 与 check） | 7 |
@@ -515,6 +531,20 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
    - 行为：`renderedInstructionsPassCheck`
    - 三台机器 `swift-xcode-build --version` 可用之后，才卸载 XcodeBuildMCP。
 
+8. **耗时分析、回看与对比**（已完成，2026-11-30 追加）—— 改动地图里标 8 的行
+   - 行为：`a recorded build log gives the build time, the slowest targets, and the slowest tasks`（27.2 与 26.6）
+   - 行为：`targets rank by their task time, tasks without a target count only toward the build, and nested sections don't count twice`
+   - 行为：`tasks and targets that took next to no time aren't listed`
+   - 行为：`--timing adds where the build spent its time to the run's report`
+   - 行为：`a build log that can't be read leaves the timing out and says so`
+   - 行为：`each run saves its full report, which reads back as the same report`
+   - 行为：`a run ended by a signal reads back as interrupted`
+   - 行为：`a run is named as latest, latest~N, or its name`；`a path to any of a run's files names that run, wherever it is`
+   - 行为：`pruning removes a run's saved report with the rest of the run`
+   - 行为：`without an older run named, the newer one is compared with the run before it of the same action and scheme`
+   - 行为：`a comparison lists fixed and new errors, new and gone warnings, and tests that changed`
+   - 行为：`failed tests aren't called passing when the newer run ran no tests`
+
 **收尾时必须判断两件事**（判断结果写进决策日志，不允许沉默跳过）：
 
 - **要不要配套专题文章** —— 使用指南已计划（命令行与 JSON 是调用方契约）。实现说明视第 4 步是否踩到结果包读取的坑再定。
@@ -540,3 +570,5 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log
 | 2026-11-30 | 默认跳过插件与宏的校验 | 实测发现公司那台的 Xcode 默认设置（`IDESkipMacroFingerprintValidation`）关了宏校验，没设的机器上依赖包里未被信任的宏会让无人值守的构建失败；XcodeBuildMCP 也默认带这两个参数。用户批准 |
 | 2026-11-30 | 测试因编译失败没跑时不写测试计数 | 这种情况下 xcresulttool 给出全是 0 的计数，「0 passed, 0 failed」会被误读成跑了 0 个测试。用户批准 |
 | 2026-11-30 | 报告与提示的四处改进 | 用户让 agent 找用起来别扭的地方后批准：失败测试补上文件和行号（读 `get test-results tests` 的测试树，按测试与顺序对应；Xcode 27 有 `sourceLocation`，26 只在消息前写文件名）；没有诊断时只列日志里含 `error:` 的行、查询失败只印 xcodebuild 的错误行；去掉完全重复的条目、宏展开临时文件里与调用处重复的条目和有别的错误时的「Testing cancelled」；开跑时往 stderr 报目标设备和日志路径。JSON 的 `logTail` 改为 `logExcerpt`（未发布，`schemaVersion` 仍为 1） |
+| 2026-11-30 | 追加耗时分析、`report`、`compare` | 用户读了 Tuist 关于让 AI 读懂 Xcode 构建的文章后批准追加。数据取自结果包的构建日志（`xcresulttool get log`），不替换构建服务：后者依赖随时会变的内部协议，还会与构建槽位接管 xcodebuild 的机制叠加。依赖图、关键路径、缓存命中率只有协议里有，不做 |
+| 2026-11-30 | 第二批实现完成 | 在 FrameworkToolbox 上实测后又改了三处：不到 0.05 秒的任务与 target 不列（增量构建里全是 `0.0s`）；`1 task` 的单复数；`compare` 不给较早的那次时，找同动作、同 scheme 的上一次，而不是简单的 `latest~1`（否则会拿 build 去比 test）。Xcode 27.2 与 26.6 下全部测试通过 |

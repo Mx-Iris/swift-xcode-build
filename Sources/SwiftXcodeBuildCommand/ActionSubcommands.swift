@@ -25,6 +25,9 @@ struct ActionOptions: ParsableArguments {
     @Flag(name: .customLong("verbose"), help: "Also write xcodebuild's log to standard error while it runs.")
     var echoesLog = false
 
+    @Flag(name: .customLong("timing"), help: "Add where the build spent its time: the slowest targets and tasks.")
+    var readsTiming = false
+
     @OptionGroup
     var report: ReportOptions
 
@@ -40,7 +43,8 @@ struct ActionOptions: ParsableArguments {
             tool: CommandEnvironment.makeTool(),
             temporaryDirectory: CommandEnvironment.temporaryDirectory,
             logEchoDestination: echoesLog ? .standardError : nil,
-            statusDestination: .standardError
+            statusDestination: .standardError,
+            readsTiming: readsTiming
         )
         let actionReport: ActionReport
         do {

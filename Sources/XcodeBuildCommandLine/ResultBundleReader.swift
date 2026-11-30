@@ -250,6 +250,22 @@ package struct TestNode: Decodable, Sendable, Hashable {
     }
 }
 
+extension ResultBundleReader {
+    /// Adds where the build spent its time to a report, from its result
+    /// bundle's build log, or a note that it can't.
+    package func addTiming(to report: inout ActionReport) async {
+        guard let resultBundlePath = report.resultBundlePath, FileManager.default.fileExists(atPath: resultBundlePath.string) else {
+            report.notices.append("no timing: the run has no result bundle")
+            return
+        }
+        do {
+            report.timing = BuildTiming(log: try await buildLog(at: resultBundlePath))
+        } catch {
+            report.notices.append("no timing: the build log could not be read: \(error)")
+        }
+    }
+}
+
 /// Why a result bundle could not be read.
 package struct ResultBundleReadingError: Error, Sendable, CustomStringConvertible {
     package var description: String
@@ -274,6 +290,10 @@ package struct ResultBundleReader: Sendable {
 
     package func testSummary(at bundle: FilePath) async throws -> TestSummary {
         try await decode(TestSummary.self, arguments: ["xcresulttool", "get", "test-results", "summary", "--path", bundle.string, "--compact"])
+    }
+
+    package func buildLog(at bundle: FilePath) async throws -> BuildLog {
+        try await decode(BuildLog.self, arguments: ["xcresulttool", "get", "log", "--path", bundle.string, "--type", "build", "--compact"])
     }
 
     package func testTree(at bundle: FilePath) async throws -> TestTree {

@@ -116,7 +116,7 @@ enum CommandEnvironment {
         if let error = error as? XcodeBuildError, error.code == .commandFailed, case .exited(let status)? = error.terminationStatus {
             return ExitCode(status)
         }
-        if error is AppPathError {
+        if error is AppPathError || error is RunReferenceError {
             return ExitCode.failure
         }
         return ExitCode(70)

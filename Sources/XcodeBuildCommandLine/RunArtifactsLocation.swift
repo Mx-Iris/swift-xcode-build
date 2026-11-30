@@ -1,17 +1,50 @@
 package import Foundation
 package import System
 
-/// Where one run keeps its result bundle and its log.
+/// Where one run keeps its result bundle, its log, and its report.
 package struct RunArtifacts: Sendable, Hashable {
-    /// The result bundle xcodebuild writes (`-resultBundlePath`); it doesn't exist yet.
+    /// The run's name, such as `test-20261130T021500Z`.
+    package var name: String
+
+    /// The result bundle xcodebuild writes (`-resultBundlePath`).
     package var resultBundlePath: FilePath
 
     /// The file the run's whole log goes to.
     package var logPath: FilePath
 
-    package init(resultBundlePath: FilePath, logPath: FilePath) {
-        self.resultBundlePath = resultBundlePath
-        self.logPath = logPath
+    /// The run's full report as JSON, saved when the run ends.
+    package var reportPath: FilePath
+
+    /// The files of the run called `name` in a directory.
+    package init(directory: FilePath, name: String) {
+        self.name = name
+        resultBundlePath = directory.appending(name + ".xcresult")
+        logPath = directory.appending(name + ".log")
+        reportPath = directory.appending(name + ".json")
+    }
+}
+
+/// Why a run named on the command line can't be found.
+package enum RunReferenceError: Error, Hashable, CustomStringConvertible {
+    case noRuns(directory: String)
+    case unknownRun(reference: String, availableRuns: [String])
+    case tooFewRuns(reference: String, runCount: Int)
+    case noSavedReport(run: String)
+    case noEarlierRun(run: String)
+
+    package var description: String {
+        switch self {
+        case .noRuns(let directory):
+            "no runs in \(directory); pass the --derived-data-path the runs used"
+        case .unknownRun(let reference, let availableRuns):
+            "no run \"\(reference)\"; the runs are: \(availableRuns.joined(separator: ", "))"
+        case .tooFewRuns(let reference, let runCount):
+            "no run \"\(reference)\"; there are only \(runCount)"
+        case .noSavedReport(let run):
+            "the run \(run) has no saved report; it may not have finished"
+        case .noEarlierRun(let run):
+            "no run before \(run) of the same action and scheme to compare it with; name the older run"
+        }
     }
 }
 
@@ -42,17 +75,55 @@ package struct RunArtifactsLocation: Sendable, Hashable {
         let timestamp = Self.timestamp(for: date)
         var sequenceNumber = 1
         while true {
-            let baseName = sequenceNumber == 1 ? "\(action)-\(timestamp)" : "\(action)-\(timestamp)-\(sequenceNumber)"
-            let artifacts = RunArtifacts(
-                resultBundlePath: directory.appending(baseName + ".xcresult"),
-                logPath: directory.appending(baseName + ".log")
-            )
+            let name = sequenceNumber == 1 ? "\(action)-\(timestamp)" : "\(action)-\(timestamp)-\(sequenceNumber)"
+            let artifacts = RunArtifacts(directory: directory, name: name)
             let fileManager = FileManager.default
-            if !fileManager.fileExists(atPath: artifacts.resultBundlePath.string) && !fileManager.fileExists(atPath: artifacts.logPath.string) {
+            let paths = [artifacts.resultBundlePath, artifacts.logPath, artifacts.reportPath]
+            if !paths.contains(where: { fileManager.fileExists(atPath: $0.string) }) {
                 return artifacts
             }
             sequenceNumber += 1
         }
+    }
+
+    /// The runs in the directory, oldest first.
+    package func runs() throws -> [RunArtifacts] {
+        guard FileManager.default.fileExists(atPath: directory.string) else {
+            return []
+        }
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.string).compactMap(RunName.init(fileName:)))
+        return names.sorted().map { RunArtifacts(directory: directory, name: $0.fileBaseName) }
+    }
+
+    /// The run a command line names: `latest`, `latest~N` for the N-th run
+    /// before it, a run's name such as `test-20261130T021500Z`, or the path
+    /// of any of a run's files, which may be in another directory.
+    package func resolve(_ reference: String) throws -> RunArtifacts {
+        if reference.contains("/") || RunName.extensions.contains(where: { reference.hasSuffix($0) }) {
+            let path = FilePath(reference)
+            guard let fileName = path.lastComponent?.string, let runName = RunName(fileName: fileName) else {
+                throw RunReferenceError.unknownRun(reference: reference, availableRuns: [])
+            }
+            return RunArtifacts(directory: path.removingLastComponent(), name: runName.fileBaseName)
+        }
+        let runs = try runs()
+        guard !runs.isEmpty else {
+            throw RunReferenceError.noRuns(directory: directory.string)
+        }
+        if reference == "latest" || reference.hasPrefix("latest~") {
+            let stepsBack = reference == "latest" ? 0 : Int(reference.dropFirst("latest~".count))
+            guard let stepsBack, stepsBack >= 0 else {
+                throw RunReferenceError.unknownRun(reference: reference, availableRuns: runs.map(\.name))
+            }
+            guard stepsBack < runs.count else {
+                throw RunReferenceError.tooFewRuns(reference: reference, runCount: runs.count)
+            }
+            return runs[runs.count - 1 - stepsBack]
+        }
+        guard let run = runs.first(where: { $0.name == reference }) else {
+            throw RunReferenceError.unknownRun(reference: reference, availableRuns: runs.map(\.name))
+        }
+        return run
     }
 
     /// Removes the result bundles and logs of all but the newest runs. Other files stay.
@@ -91,7 +162,7 @@ package struct RunArtifactsLocation: Sendable, Hashable {
 /// ordered by when the run started.
 struct RunName: Hashable, Comparable {
     static let actions = ["build", "build-for-testing", "test", "test-without-building"]
-    static let extensions = [".xcresult", ".log"]
+    static let extensions = [".xcresult", ".log", ".json"]
 
     var action: String
     var timestamp: String
@@ -126,6 +197,11 @@ struct RunName: Hashable, Comparable {
             return
         }
         return nil
+    }
+
+    /// The name the run's files share, without an extension.
+    var fileBaseName: String {
+        sequenceNumber == 1 ? "\(action)-\(timestamp)" : "\(action)-\(timestamp)-\(sequenceNumber)"
     }
 
     static func < (left: RunName, right: RunName) -> Bool {

@@ -13,9 +13,11 @@ struct `Command line` {
         ("test", "TestSubcommand"),
         ("schemes", "SchemesSubcommand"),
         ("app-path", "AppPathSubcommand"),
+        ("report", "ReportSubcommand"),
+        ("compare", "CompareSubcommand"),
     ])
-    func `the root command has build, test, schemes, and app-path`(name: String, typeName: String) throws {
-        let arguments = name == "schemes" ? [name] : [name, "--scheme", "App"]
+    func `the root command has build, test, schemes, app-path, report, and compare`(name: String, typeName: String) throws {
+        let arguments = ["schemes", "report", "compare"].contains(name) ? [name] : [name, "--scheme", "App"]
         let command = try SwiftXcodeBuild.parseAsRoot(arguments)
         #expect(String(describing: type(of: command)) == typeName)
     }
@@ -90,6 +92,26 @@ struct `Command line` {
     @Test func `without --platform a build is for macOS in the current directory`() throws {
         let command = try #require(try SwiftXcodeBuild.parseAsRoot(["build", "--scheme", "App"]) as? BuildSubcommand)
         #expect(command.request == ActionRequest(kind: .build(forTesting: false), scheme: "App"))
+    }
+
+    @Test func `report names the latest run, and compare the latest with the run before it, unless told otherwise`() throws {
+        let report = try #require(try SwiftXcodeBuild.parseAsRoot(["report"]) as? ReportSubcommand)
+        #expect(report.run == "latest")
+        let compare = try #require(try SwiftXcodeBuild.parseAsRoot(["compare"]) as? CompareSubcommand)
+        #expect(compare.older == nil)
+        #expect(compare.newer == "latest")
+        let named = try #require(try SwiftXcodeBuild.parseAsRoot([
+            "compare", "build-20261130T020000Z", "latest~1", "--derived-data-path", "/DerivedData", "--timing", "--output", "json",
+        ]) as? CompareSubcommand)
+        #expect(named.older == "build-20261130T020000Z")
+        #expect(named.newer == "latest~1")
+        #expect(named.runLocation.location.directory == "/DerivedData/Logs/swift-xcode-build")
+        #expect(named.readsTiming)
+    }
+
+    @Test func `build and test read --timing`() throws {
+        let build = try #require(try SwiftXcodeBuild.parseAsRoot(["build", "--scheme", "App", "--timing"]) as? BuildSubcommand)
+        #expect(build.action.readsTiming)
     }
 
     @Test func `--warnings, --verbose, and --output json are read`() throws {

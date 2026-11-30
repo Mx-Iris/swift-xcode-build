@@ -266,7 +266,8 @@ struct FakeRun {
         xcodeVersion: String = "Xcode-27.2",
         buildResults: XcresulttoolAnswer?,
         testSummary: XcresulttoolAnswer? = nil,
-        testTree: XcresulttoolAnswer? = nil
+        testTree: XcresulttoolAnswer? = nil,
+        buildLog: XcresulttoolAnswer? = nil
     ) throws {
         xcodebuild = try FakeXcodeBuild("""
             previous=""
@@ -300,6 +301,7 @@ struct FakeRun {
               *build-results*) \(try answer(buildResults, name: "build-results")) ;;
               *"test-results summary"*) \(try answer(testSummary, name: "test-summary")) ;;
               *"test-results tests"*) \(try answer(testTree, name: "test-tree")) ;;
+              *"get log"*) \(try answer(buildLog, name: "build-log")) ;;
             esac
             """, named: "xcrun")
         derivedData = answers
@@ -308,7 +310,8 @@ struct FakeRun {
     func perform(
         _ kind: ActionKind,
         logEchoDestination: FileDescriptor? = nil,
-        statusDestination: FileDescriptor? = nil
+        statusDestination: FileDescriptor? = nil,
+        readsTiming: Bool = false
     ) async throws -> ActionReport {
         let runner = ActionRunner(
             tool: xcodebuild.tool,
@@ -316,9 +319,15 @@ struct FakeRun {
             temporaryDirectory: derivedData.path,
             logEchoDestination: logEchoDestination,
             statusDestination: statusDestination,
+            readsTiming: readsTiming,
             currentDate: { Date(timeIntervalSince1970: 1_796_004_900) }
         )
         return try await runner.perform(ActionRequest(kind: kind, scheme: "App", derivedDataPath: derivedData.path))
+    }
+
+    /// Where the runs keep their files.
+    var location: RunArtifactsLocation {
+        RunArtifactsLocation(derivedDataPath: derivedData.path, temporaryDirectory: derivedData.path)
     }
 
     func xcodebuildArguments() throws -> [String] {

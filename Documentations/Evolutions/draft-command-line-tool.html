@@ -672,7 +672,7 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>16 条，最近一条：报告与提示的四处改进</summary>
+    <summary>18 条，最近一条：第二批实现完成</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -694,6 +694,8 @@ log: /Volumes/DerivedData/…/Logs/swift-xcode-build/test-20261130T021500Z.log</
           <tr><td class="numeric">2026-11-30</td><td>默认跳过插件与宏的校验</td><td>没设 <code>IDESkipMacroFingerprintValidation</code> 的机器上，依赖包里未被信任的宏会让无人值守的构建失败。用户批准</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>测试因编译失败没跑时不写测试计数</td><td>全是 0 的计数会被误读成跑了 0 个测试。用户批准</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>报告与提示的四处改进</td><td>失败测试补上文件和行号；没有诊断时只列日志里的 <code>error:</code> 行，查询失败只印 xcodebuild 的错误行；去掉重复与无用条目；开跑时往 stderr 报目标设备和日志路径。JSON 的 <code>logTail</code> 改为 <code>logExcerpt</code></td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>追加耗时分析、<code>report</code>、<code>compare</code></td><td>读了 Tuist 关于让 AI 读懂 Xcode 构建的文章后批准追加；数据取自结果包的构建日志，不替换构建服务。依赖图、关键路径、缓存命中率不做</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>第二批实现完成</td><td>不到 0.05 秒的条目不列；<code>compare</code> 默认找同动作、同 scheme 的上一次</td></tr>
         </tbody>
       </table>
       </div>
