@@ -1,0 +1,6 @@
+Target dependency graph (3 targets)
+Target 'MinimalLibrary-product' in project 'MinimalPackage'
+➜ Explicit dependency on target 'MinimalLibrary' in project 'MinimalPackage'
+Target 'MinimalLibraryTests-product' in project 'MinimalPackage'
+➜ Explicit dependency on target 'MinimalLibrary' in project 'MinimalPackage'
+Target 'MinimalLibrary' in project 'MinimalPackage' (no dependencies)

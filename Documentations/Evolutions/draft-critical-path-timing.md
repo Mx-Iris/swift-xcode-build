@@ -1,6 +1,6 @@
 # Draft - `--timing` 加上关键路径：构建最后在等哪一串 target
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-11-30
 - **最后更新**: 2026-11-30
@@ -259,12 +259,12 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
 
 ## 落地步骤
 
-1. **读依赖图** —— 改动地图第 1–3 行
+1. **读依赖图**（已完成）—— 改动地图第 1–3 行
    - 行为：`a recorded target graph lists each target with its dependencies`（27.2 与 26.6 夹具）
    - 行为：`explicit, implicit, and transitive dependency lines all count as dependencies`
-   - 行为：`a target listed twice has its dependencies merged`
+   - 行为：`a target listed twice has its dependencies merged, and a dependency on itself is left out`
    - 行为：`targets of the same name in different projects stay apart`
-   - 行为：`text that isn't a target graph fails to read`
+   - 行为：`text that isn't a target graph fails to read`；`a target graph file that is gone fails to read and says where it looked`
    - 行为：`a run's log names its build description directory`；`a log without one names none`
    - 行为：`dependents are found through targets in between`
 
@@ -299,3 +299,5 @@ critical path: <targetCount> targets, done <endSeconds> into the build; the firs
 | 2026-11-30 | 按完成时间往回找，不求图上最长路径 | target 跨度大段重叠，相加得不出构建实际在等谁；依赖它的 target 数直接写在每一步旁边，代替文章的瓶颈分 |
 | 2026-11-30 | 规划时间单独写出 | 原型发现大工程的第一个任务要到构建开始后十几秒才开始；算进第一步会把规划误记成某个 target 拖的 |
 | 2026-11-30 | Accepted | 用户批准，开始实现 |
+| 2026-11-30 | In Progress | 第 1 步完成：夹具取自当天真实构建测试留下的 DerivedData（`MinimalPackage`，27.2 与 26.6 各一份） |
+| 2026-11-30 | 丢掉「依赖自己」的边 | Xcode 26.6 里 package 的 product target 与 library target 同名同工程（都叫 `MinimalLibrary`），图里出现自己依赖自己；构建日志也分不出这两个，只能合成一个 target，自环丢掉 |
