@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft - --timing 加上关键路径：构建最后在等哪一串 target</title>
+<style>
+/* Evolution proposal page, shared style (style A, "Apple documentation").
+   Copy this whole <style> block verbatim. Page-specific rules, if any, go only
+   in the marked block at the end. Must render in WebKit (Safari, Xcode preview,
+   Quick Look): no JavaScript, no external resources. */
+:root {
+  --background: #ffffff; --foreground: #1d1d1f; --secondary: #6e6e73; --separator: #d2d2d7;
+  --panel: #f5f5f7; --code-background: #f2f2f4; --accent: #0071e3;
+  --added: #1f8a4c; --added-fill: #e3f5ea;
+  --changed: #b26a00; --changed-fill: #fdf0db;
+  --removed: #c62828; --removed-fill: #fbe4e4;
+  --moved: #0066cc; --moved-fill: #e5f0fc;
+  --kept: #6e6e73; --kept-fill: #ececef;
+  --token-keyword: #ad3da4; --token-type: #3900a0; --token-string: #c41a16; --token-number: #1c00cf;
+  --token-comment: #707f8c; --token-macro: #643820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e; --foreground: #f2f2f7; --secondary: #a1a1a6; --separator: #3a3a3c;
+    --panel: #2c2c2e; --code-background: #2a2a2d; --accent: #4ea1ff;
+    --added: #4cd281; --added-fill: #183826;
+    --changed: #ffb340; --changed-fill: #3d2c10;
+    --removed: #ff6b6b; --removed-fill: #3d1a1a;
+    --moved: #5aa9ff; --moved-fill: #142b45;
+    --kept: #b0b0b5; --kept-fill: #333336;
+    --token-keyword: #fc5fa3; --token-type: #d0a8ff; --token-string: #fc6a5d; --token-number: #d0bf69;
+    --token-comment: #7f8c98; --token-macro: #fd8f3f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--background); color: var(--foreground);
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+.svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Header */
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--secondary); }
+.crumb + .crumb::before { content: " / "; }
+h1 { font-size: 28px; line-height: 1.3; letter-spacing: -0.01em; margin: 0 0 12px; }
+h1 code { font-size: 0.8em; }
+.proposal-number { color: var(--secondary); margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13px; color: var(--secondary); }
+.meta div { display: flex; gap: 6px; align-items: baseline; }
+.meta dd { margin: 0; color: var(--foreground); }
+.meta dd code { font-size: 12px; }
+.status { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.status-accepted { color: var(--moved); background: var(--moved-fill); }
+.status-in-progress { color: var(--changed); background: var(--changed-fill); }
+.status-implemented { color: var(--added); background: var(--added-fill); }
+.status-rejected, .status-withdrawn { color: var(--removed); background: var(--removed-fill); }
+
+/* Table of contents */
+.toc { margin: 22px 0 8px; padding: 8px 10px; background: var(--panel); border-radius: 12px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.toc li { margin: 0; }
+.toc a { display: inline-block; padding: 3px 11px; border-radius: 999px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.toc a:hover { background: var(--background); }
+
+/* Text */
+section { scroll-margin-top: 16px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--separator); }
+h3 { font-size: 16px; margin: 22px 0 8px; }
+h4 { font-size: 15px; margin: 18px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--separator); color: var(--secondary); }
+hr { border: none; border-top: 1px solid var(--separator); margin: 24px 0; }
+
+/* Code */
+code { font: 0.86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--code-background); padding: 1px 5px; border-radius: 5px; }
+pre { background: var(--code-background); border-radius: 10px; padding: 14px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+.token-keyword { color: var(--token-keyword); font-weight: 600; }
+.token-type { color: var(--token-type); }
+.token-string { color: var(--token-string); }
+.token-number { color: var(--token-number); }
+.token-comment { color: var(--token-comment); }
+.token-macro { color: var(--token-macro); }
+
+/* Callouts */
+.callout { background: var(--panel); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+.callout-note { border-left-color: var(--secondary); }
+.callout-warning { border-left-color: var(--changed); }
+.callout-title { margin: 0 0 6px; font-weight: 600; }
+.callout > :last-child { margin-bottom: 0; }
+.callout ol, .callout ul { margin: 6px 0 0; }
+
+/* Diagrams */
+.legend { list-style: none; padding: 0; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--secondary); }
+.legend li { margin: 0; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; vertical-align: -2px; margin-right: 6px; }
+.swatch-added { background: var(--added-fill); border-color: var(--added); }
+.swatch-changed { background: var(--changed-fill); border-color: var(--changed); }
+.swatch-removed { background: var(--removed-fill); border-color: var(--removed); border-style: dashed; }
+.swatch-moved { background: var(--moved-fill); border-color: var(--moved); }
+.swatch-kept { background: var(--kept-fill); border-color: var(--kept); }
+.figure { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.figure-narrow svg { min-width: 0; max-width: 640px; margin: 0 auto; }
+.figure-caption { font-size: 13px; color: var(--secondary); margin-top: 8px; }
+svg text { font: 12px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--foreground); }
+svg .group-label { font-size: 13px; font-weight: 700; }
+svg .caption { font-size: 10.5px; fill: var(--secondary); }
+svg .strike { text-decoration: line-through; }
+svg .group { fill: none; stroke: var(--separator); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .box-added { fill: var(--added-fill); stroke: var(--added); stroke-width: 1.5; }
+svg .box-changed { fill: var(--changed-fill); stroke: var(--changed); stroke-width: 1.5; }
+svg .box-removed { fill: var(--removed-fill); stroke: var(--removed); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .box-moved { fill: var(--moved-fill); stroke: var(--moved); stroke-width: 1.5; }
+svg .box-kept { fill: var(--kept-fill); stroke: var(--kept); stroke-width: 1.2; }
+svg .arrow { fill: none; stroke: var(--secondary); stroke-width: 1.4; marker-end: url(#arrowhead); }
+svg .arrow-weak { stroke-dasharray: 4 3; }
+svg .arrow-removed { stroke: var(--removed); stroke-dasharray: 4 3; }
+svg .arrowhead { fill: var(--secondary); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { border: 1px solid var(--separator); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; }
+.numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.tag-added { color: var(--added); background: var(--added-fill); }
+.tag-changed { color: var(--changed); background: var(--changed-fill); }
+.tag-removed { color: var(--removed); background: var(--removed-fill); }
+.tag-moved { color: var(--moved); background: var(--moved-fill); }
+
+/* Collapsible sections */
+details { border: 1px solid var(--separator); border-radius: 12px; margin: 12px 0; overflow: hidden; }
+summary { cursor: pointer; list-style: none; padding: 11px 16px; font-weight: 600; background: var(--panel); }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; display: inline-block; width: 1em; color: var(--secondary); -webkit-transition: -webkit-transform 0.15s; transition: transform 0.15s; }
+details[open] > summary::before { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+details[open] > summary { border-bottom: 1px solid var(--separator); }
+.details-body { padding: 4px 16px 12px; }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 56px; }
+  h1 { font-size: 23px; }
+}
+
+/* ===== Page-specific styles (only for elements the shared style lacks, e.g. UI mockups) ===== */
+</style>
+</head>
+<body>
+<svg class="svg-definitions" aria-hidden="true" focusable="false">
+  <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+</svg>
+<div class="page">
+
+<header class="doc-header">
+  <p class="eyebrow"><span class="crumb">swift-xcode-build</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
+  <h1><span class="proposal-number">Draft</span> <code>--timing</code> 加上关键路径：构建最后在等哪一串 target</h1>
+  <dl class="meta">
+    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-11-30</dd></div>
+    <div><dt>项目类型</dt><dd>库</dd></div>
+    <div><dt>原文</dt><dd><code>draft-critical-path-timing.md</code></dd></div>
+  </dl>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#decide">要你定</a></li>
+    <li><a href="#architecture">架构图</a></li>
+    <li><a href="#map">改动地图</a></li>
+    <li><a href="#design">详细设计</a></li>
+    <li><a href="#research">调研</a></li>
+    <li><a href="#alternatives">替代方案</a></li>
+    <li><a href="#impact">影响</a></li>
+    <li><a href="#steps">落地步骤</a></li>
+    <li><a href="#log">决策日志</a></li>
+  </ol>
+</nav>
+
+<main class="content">
+
+<section id="summary">
+  <h2>摘要</h2>
+  <p><code>--timing</code> 现在列出最慢的 target 和任务，但说不出构建为什么要这么久：几十个 target 并行编译，单看哪个最慢，不知道是谁在拖整个构建。本提案给耗时一节加上<strong>关键路径</strong>：从最后完成的 target 往回，每一步找它的依赖里最后完成的那个，得到构建实际在等的一串 target。</p>
+  <p>每一步写出它把构建拖后了多少秒、何时完成、本次构建里有多少 target 直接或间接依赖它；第一个任务开始之前的规划时间单独写出。依赖图读 Swift Build 每次构建都写在 DerivedData 里的 <code>target-graph.txt</code>，路径就印在 xcodebuild 的日志里；耗时用结果包里已经在读的构建日志。不替换构建服务，Xcode 27.2 与 26.6 都适用。</p>
+<pre><code>timing: 1m23.0s building, 8m34.7s in 3429 tasks, 6.2× at once
+critical path: 24 targets, done 1m22.6s into the build; the first task started at 14.7s
+  +6.3s   SwiftSyntax600_Aggregation (swift-syntax), done at 21.0s, 59 targets wait on it
+  +3.4s   SwiftSyntaxBuilder_Aggregation (swift-syntax), done at 27.3s, 52 targets wait on it
+  +17.3s  SwiftSyntaxMacros_Aggregation (swift-syntax), done at 45.0s, 49 targets wait on it
+  +2.9s   FrameworkToolboxMacros (FrameworkToolbox), done at 51.4s, 20 targets wait on it
+  …
+  +6.8s   XCOrganizer (XCOrganizer), done at 1m22.6s
+  14 more steps, 11.8s together</code></pre>
+  <p class="figure-caption">原型在 XCOrganizer 一次 83 秒全量构建上的结果，省略了中间 5 步。</p>
+</section>
+
+<section id="decide">
+  <h2>要你定</h2>
+  <div class="callout">
+    <p class="callout-title">批准这份方案（轻量档：点头即可动手）</p>
+    <ol>
+      <li>按本方案实现，还是先调整？</li>
+    </ol>
+  </div>
+  <div class="callout callout-note">
+    <p class="callout-title">agent 自己定的假设（可推翻）</p>
+    <ul>
+      <li>按完成时间往回找实际等待的链，不求图上理论最长路径，也不照搬文章的「耗时 × 依赖数」瓶颈分。</li>
+      <li>只列拖得最久的 10 步，其余合成一行。</li>
+      <li>关键路径在运行时算好存进报告：旧的构建描述会被 Swift Build 清掉，事后可能读不到图。</li>
+      <li><code>compare</code> 暂不比较关键路径；「最慢的 target」仍按名字汇总。</li>
+      <li>JSON 只加字段，<code>schemaVersion</code> 保持 1。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2>架构图</h2>
+  <ul class="legend">
+    <li><i class="swatch swatch-added"></i>新增</li>
+    <li><i class="swatch swatch-changed"></i>修改</li>
+    <li><i class="swatch swatch-kept"></i>不变</li>
+  </ul>
+
+  <h3>改了什么</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 330" role="img" aria-label="What changes">
+    <rect class="group" x="10" y="10" width="540" height="310" rx="10"/>
+    <text class="group-label" x="22" y="30">XcodeBuildCommandLine</text>
+    <rect class="box-changed" x="30" y="46" width="500" height="50" rx="6"/>
+    <text x="40" y="66">ResultBundleReader.addTiming(to:)</text>
+    <text class="caption" x="40" y="84">+ finds the target graph through report.logPath</text>
+    <rect class="box-added" x="30" y="112" width="500" height="50" rx="6"/>
+    <text x="40" y="132">TargetGraph · TargetIdentity</text>
+    <text class="caption" x="40" y="150">parses target-graph.txt; dependents(of:among:)</text>
+    <rect class="box-changed" x="30" y="178" width="500" height="50" rx="6"/>
+    <text x="40" y="198">BuildTiming</text>
+    <text class="caption" x="40" y="216">+ criticalPath; BuildLog + startTime; tasks + projectName</text>
+    <rect class="box-changed" x="30" y="244" width="500" height="50" rx="6"/>
+    <text x="40" y="264">ActionReport · ActionReportJSON</text>
+    <text class="caption" x="40" y="282">+ "critical path:" lines; + timing.criticalPath, saved</text>
+
+    <rect class="group" x="600" y="10" width="390" height="310" rx="10"/>
+    <text class="group-label" x="612" y="30">files of one run</text>
+    <rect class="box-kept" x="620" y="46" width="350" height="50" rx="6"/>
+    <text x="630" y="66">&lt;run&gt;.log</text>
+    <text class="caption" x="630" y="84">"Build description path: …/&lt;signature&gt;.xcbuilddata"</text>
+    <rect class="box-kept" x="620" y="112" width="350" height="50" rx="6"/>
+    <text x="630" y="132">&lt;description&gt;/target-graph.txt</text>
+    <text class="caption" x="630" y="150">written by Swift Build; pruned later</text>
+    <rect class="box-kept" x="620" y="178" width="350" height="50" rx="6"/>
+    <text x="630" y="198">xcresulttool get log --type build</text>
+    <text class="caption" x="630" y="216">tasks: start, duration, target, project</text>
+
+    <path class="arrow" d="M 530 71 L 620 71"/>
+    <path class="arrow" d="M 530 137 L 620 137"/>
+    <path class="arrow" d="M 530 203 L 620 203"/>
+    <path class="arrow" d="M 280 96 L 280 112"/>
+    <path class="arrow" d="M 280 162 L 280 178"/>
+    <path class="arrow" d="M 280 228 L 280 244"/>
+  </svg>
+  </div>
+  <p class="figure-caption">依赖图与耗时都在运行结束时读，算好的关键路径随报告存进 <code>&lt;运行名&gt;.json</code>。</p>
+
+  <h3>怎么往回找</h3>
+  <div class="figure figure-narrow">
+  <svg viewBox="0 0 640 300" role="img" aria-label="Walking back">
+    <rect class="box-kept" x="20" y="10" width="600" height="44" rx="6"/>
+    <text x="32" y="30">per target: when its last task ended</text>
+    <text class="caption" x="32" y="46">targets that are in the graph and did work in this build</text>
+    <rect class="box-added" x="20" y="74" width="600" height="44" rx="6"/>
+    <text x="32" y="94">start at the target that finished last</text>
+    <text class="caption" x="32" y="110">ties broken by name</text>
+    <rect class="box-added" x="20" y="138" width="600" height="56" rx="6"/>
+    <text x="32" y="158">step to its dependency that finished last</text>
+    <text class="caption" x="32" y="174">a dependency that did no work is looked through to its own dependencies</text>
+    <text class="caption" x="32" y="188">repeat until no dependency did any work</text>
+    <rect class="box-added" x="20" y="214" width="600" height="56" rx="6"/>
+    <text x="32" y="234">reverse; delay = end − end of the step before</text>
+    <text class="caption" x="32" y="250">the first step from the first task's start; list the 10 longest delays</text>
+    <text class="caption" x="32" y="264">dependentCount = targets of this build that wait on it</text>
+    <path class="arrow" d="M 320 54 L 320 74"/>
+    <path class="arrow" d="M 320 118 L 320 138"/>
+    <path class="arrow" d="M 320 194 L 320 214"/>
+  </svg>
+  </div>
+</section>
+
+<section id="map">
+  <h2>改动地图</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Sources/XcodeBuildCommandLine/TargetGraph.swift</code> · <code>TargetIdentity</code>、<code>TargetGraph</code>、<code>TargetGraphReadingError</code></td><td><span class="tag tag-added">新增</span></td><td>解析 <code>target-graph.txt</code>；从运行日志里找 <code>Build description path:</code>；求某个 target 的全部依赖方</td><td>依赖图的来源</td><td class="numeric">1</td></tr>
+      <tr><td><code>Tests/Fixtures/Outputs/Xcode-{27.2,26.6}/target-graph.txt</code></td><td><span class="tag tag-added">新增</span></td><td>两个版本编 <code>MinimalPackage</code> 时录下的依赖图</td><td>解析测试不依赖真实构建</td><td class="numeric">1</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/TargetGraphTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>解析、重复行合并、日志里找路径</td><td>第 1 步的行为清单</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/BuildTiming.swift</code> · <code>BuildLog</code>、<code>BuildLogSection</code></td><td><span class="tag tag-changed">修改</span></td><td><code>BuildLog</code> 读根节点的 <code>startTime</code>；<code>BuildLogSection</code> 再读工程名</td><td>按「target + 工程」认 target、知道构建何时开始</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/BuildTiming.swift</code> · <code>BuildTiming</code>、<code>CriticalPath</code>、<code>CriticalPathStep</code></td><td><span class="tag tag-changed">修改</span></td><td><code>init(log:targetGraph:listedCount:)</code> 算出 <code>criticalPath</code></td><td>关键路径本身</td><td class="numeric">2</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/TimingAndRunTests.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>关键路径的算法测试（手写的日志与图）</td><td>第 2 步的行为清单</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ResultBundleReader.swift</code> · <code>addTiming(to:)</code></td><td><span class="tag tag-changed">修改</span></td><td>经 <code>report.logPath</code> 找图并传给 <code>BuildTiming</code>；找不到时加 note</td><td>运行时与 <code>report --timing</code> 共用</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/XcodeBuildCommandLine/ActionReport.swift</code> · <code>ActionReportRenderer.timingLines</code>、<code>ActionReportJSON.Timing</code></td><td><span class="tag tag-changed">修改</span></td><td>文本加 <code>critical path:</code> 几行；JSON 加 <code>timing.criticalPath</code>，能读回</td><td>输出与存档</td><td class="numeric">3</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/TimingAndRunTests.swift</code>、<code>ReportTests.swift</code>、<code>ActionRunnerTests.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>渲染、JSON 往返、运行时读图、读不到图的 note</td><td>第 3 步的行为清单</td><td class="numeric">3</td></tr>
+      <tr><td><code>Tests/XcodeBuildCommandLineTests/RealBuildTests.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>真实构建带 <code>--timing</code>，报告里有关键路径</td><td>端到端</td><td class="numeric">3</td></tr>
+      <tr><td><code>Documentations/Guides/CommandLineTool.md</code></td><td><span class="tag tag-changed">修改</span></td><td><code>--timing</code> 一节与 JSON 字段表</td><td>调用方契约</td><td class="numeric">3</td></tr>
+      <tr><td><code>Documentations/Internal/CommandLineToolImplementation.md</code></td><td><span class="tag tag-changed">修改</span></td><td>加一条：图从哪来、为什么按完成时间往回找、旧构建描述会被清</td><td>维护者要知道的决定</td><td class="numeric">3</td></tr>
+      <tr><td><code>Documentations/Glossary.md</code></td><td><span class="tag tag-changed">修改</span></td><td>登记「关键路径」</td><td>新术语</td><td class="numeric">3</td></tr>
+      <tr><td><code>README.md</code></td><td><span class="tag tag-changed">修改</span></td><td><code>--timing</code> 那一条加上关键路径</td><td>对外说明</td><td class="numeric">3</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="design">
+  <h2>详细设计</h2>
+  <details open>
+    <summary>类型与签名</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">package struct</span> <span class="token-type">TargetIdentity</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span>, <span class="token-type">Comparable</span> {
+    <span class="token-keyword">package var</span> name: <span class="token-type">String</span>
+    <span class="token-keyword">package var</span> projectName: <span class="token-type">String</span>
+}
+
+<span class="token-keyword">package struct</span> <span class="token-type">TargetGraph</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+    <span class="token-keyword">package var</span> dependencies: [<span class="token-type">TargetIdentity</span>: <span class="token-type">Set</span>&lt;<span class="token-type">TargetIdentity</span>&gt;]
+    <span class="token-keyword">package init</span>(contents: <span class="token-type">String</span>) <span class="token-keyword">throws</span>(<span class="token-type">TargetGraphReadingError</span>)
+    <span class="token-keyword">package init</span>(contentsOf path: <span class="token-type">FilePath</span>) <span class="token-keyword">throws</span>(<span class="token-type">TargetGraphReadingError</span>)
+    <span class="token-keyword">package static func</span> buildDescriptionPath(inLog log: <span class="token-type">FilePath</span>) <span class="token-keyword">throws</span>(<span class="token-type">TargetGraphReadingError</span>) -&gt; <span class="token-type">FilePath</span>?
+    <span class="token-keyword">package func</span> dependents(of target: <span class="token-type">TargetIdentity</span>, among targets: <span class="token-type">Set</span>&lt;<span class="token-type">TargetIdentity</span>&gt;) -&gt; <span class="token-type">Set</span>&lt;<span class="token-type">TargetIdentity</span>&gt;
+}
+
+<span class="token-keyword">extension</span> <span class="token-type">BuildTiming</span> {
+    <span class="token-keyword">package struct</span> <span class="token-type">CriticalPath</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+        <span class="token-keyword">package var</span> targetCount: <span class="token-type">Int</span>
+        <span class="token-keyword">package var</span> startSeconds: <span class="token-type">Double</span>     <span class="token-comment">// the first task, since the build started</span>
+        <span class="token-keyword">package var</span> endSeconds: <span class="token-type">Double</span>       <span class="token-comment">// the last target finished</span>
+        <span class="token-keyword">package var</span> steps: [<span class="token-type">CriticalPathStep</span>]  <span class="token-comment">// the longest delays, in path order</span>
+        <span class="token-keyword">package var</span> omittedStepCount: <span class="token-type">Int</span>
+        <span class="token-keyword">package var</span> omittedSeconds: <span class="token-type">Double</span>
+    }
+    <span class="token-keyword">package struct</span> <span class="token-type">CriticalPathStep</span>: <span class="token-type">Sendable</span>, <span class="token-type">Hashable</span> {
+        <span class="token-keyword">package var</span> target: <span class="token-type">TargetIdentity</span>
+        <span class="token-keyword">package var</span> delaySeconds: <span class="token-type">Double</span>
+        <span class="token-keyword">package var</span> endSeconds: <span class="token-type">Double</span>
+        <span class="token-keyword">package var</span> dependentCount: <span class="token-type">Int</span>
+    }
+    <span class="token-keyword">package init</span>(log: <span class="token-type">BuildLog</span>, targetGraph: <span class="token-type">TargetGraph</span>?, listedCount: <span class="token-type">Int</span> = <span class="token-type">BuildTiming</span>.listedCount)
+}</code></pre>
+    </div>
+  </details>
+  <details>
+    <summary>解析、算法与输出</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>解析</strong>：以 <code>Target '</code> 开头的行是一个 target，取 <code>Target '(名字)' in project '(工程)'</code>；以 <code>➜ </code> 开头的行是上一个 target 的依赖。第一行不是 <code>Target dependency graph (</code> 开头、或依赖行出现在任何 target 之前，读不出。同名同工程出现两次时合并依赖。</li>
+        <li><strong>每个 target 的完成时间</strong>：构建日志顶层任务按 <code>(target, project)</code> 汇总，取开始加耗时的最大值；没有 target 的任务不参加。只看在图里、本次干过活的 target。</li>
+        <li><strong>往回找</strong>：取完成最晚的为终点；在当前 target 的直接依赖里，干过活的是候选，没干活的换成它的依赖再看（防环）；候选里取完成最晚的，直到没有候选。</li>
+        <li><strong>每一步</strong>：<code>delaySeconds</code> = 完成时间 − 前一步的完成时间，第一步减最早任务的开始；<code>endSeconds</code> 从构建开始（根节点 <code>startTime</code>）算；<code>dependentCount</code> 是干过活的 target 里直接或间接依赖它的个数。</li>
+        <li><strong>列出</strong>：不到 0.05 秒的不列；按 <code>delaySeconds</code> 取最大的 10 个，按链上先后排；其余计入 <code>omittedStepCount</code> 与 <code>omittedSeconds</code>。</li>
+        <li><strong>读不到图</strong>：日志里没有 <code>Build description path:</code>、目录已被清掉、或格式不认得时，<code>criticalPath</code> 为 <code>nil</code>，加一行 <code>note: no critical path: &lt;原因&gt;</code>，其余耗时照常。</li>
+        <li><strong>JSON</strong>：<code>timing.criticalPath</code> 为 <code>null</code> 或 <code>{targetCount, startSeconds, endSeconds, steps: [{target, project, delaySeconds, endSeconds, dependentCount}], omittedStepCount, omittedSeconds}</code>，秒数保留一位小数；只加字段，<code>schemaVersion</code> 仍为 1。</li>
+      </ul>
+    </div>
+  </details>
+  <details>
+    <summary>非目标</summary>
+    <div class="details-body">
+      <ul>
+        <li>不做图上理论最长路径与「耗时 × 依赖数」的瓶颈分。</li>
+        <li>不移植 XCOrganizer 的转发程序；编译缓存命中数、被跳过的任务、「为什么重编」不在本次范围。</li>
+        <li><code>compare</code> 不比较关键路径；「最慢的 target」仍按名字汇总。</li>
+        <li>不解析 <code>description.msgpack</code>、<code>build.db</code>。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="research">
+  <h2>调研</h2>
+  <details>
+    <summary>查证过的事实</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>依赖图写在磁盘上</strong>：swift-build 的 <code>BuildDescription.targetGraphPath</code> 指向构建描述目录里的 <code>target-graph.txt</code>，生成构建描述时写入；内容来自 <code>TargetDependencyResolver.dependencyGraphDiagnostic</code>。依赖行有 Explicit、Implicit（via file / via options）与 transitive 几种。</li>
+        <li><strong>两个 Xcode 都有</strong>：27.2（XCOrganizer，160 个 target、780 条依赖）与 26.6 的 DerivedData 里都找到了；swift-build 开源首个提交就有。</li>
+        <li><strong>日志里印着路径</strong>：每次 build / test 的日志里正好一行 <code>Build description path:</code>，构建描述被复用时也印。</li>
+        <li><strong>旧构建描述会被清</strong>：XCOrganizer 当天早些时候那次运行的构建描述目录已经不在了。</li>
+        <li><strong>名字对得上</strong>：构建日志的 <code>(in target 'X' from project 'Y')</code> 与图里同一对名字；XCOrganizer 那次干过活的 109 个 target 只有 1 个不在图里。</li>
+        <li><strong>规划时间</strong>：构建日志根节点的 <code>startTime</code> 与第一个任务之间是规划；小 package 约 10 毫秒，XCOrganizer 全量构建 14.7 秒。</li>
+        <li><strong>协议里没有依赖图</strong>：<code>DependencyGraphResponse</code> 只回应客户端主动发的请求，XCOrganizer 的转发程序也看不到。</li>
+        <li><strong>跨度不能相加</strong>：依赖方会提前开工，<code>FrameworkToolbox</code> 在第一个任务开始后 0.8 秒就开工、38.5 秒后才完成。</li>
+      </ul>
+      <div class="callout callout-note">
+        <p class="callout-title">原型（一次性脚本，未入库）</p>
+        <p>XCOrganizer 83.0 秒、3429 个任务的全量构建：24 个 target 的链，第一个任务在第 14.7 秒开始，最后的 <code>XCOrganizer</code> 在第 82.6 秒完成，与构建结束只差 0.4 秒。拖得最久的 10 步合计 56.0 秒，其余 14 步 11.8 秒；单步最长的是 <code>SwiftSyntaxMacros_Aggregation</code>，17.3 秒。</p>
+      </div>
+    </div>
+  </details>
+</section>
+
+<section id="alternatives">
+  <h2>替代方案</h2>
+  <details>
+    <summary>评估过但放弃的 6 条路径</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>移植 XCOrganizer 的转发程序</strong>：普通构建时协议里没有依赖图；它多给的缓存命中数等不在本次范围，代价是协议无版本握手、多带一个辅助程序。否。</li>
+        <li><strong>求图上最长路径、把耗时相加</strong>：跨度大段重叠，相加可能比整个构建还长（文章的例子 955 秒对 457 秒）。否。</li>
+        <li><strong>文章的瓶颈分</strong>：同样建在跨度上；改成每一步旁边写依赖它的 target 数。否。</li>
+        <li><strong>自己发 <code>ComputeDependencyGraphRequest</code></strong>：要另开会话、传整个 PIF。否。</li>
+        <li><strong>读 <code>description.msgpack</code></strong>：二进制、随版本变；文本文件是同一份数据。否。</li>
+        <li><strong>只在 <code>report --timing</code> 时事后算</strong>：旧构建描述会被清。否。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="impact">
+  <h2>影响</h2>
+  <ul>
+    <li><strong>源码兼容性</strong>：纯新增。<code>XcodeBuild</code> 公开 API 不变，新类型都是 <code>package</code>；命令行无新选项，<code>--timing</code> 文本多几行，JSON 多一个字段。</li>
+    <li><strong>ABI</strong>：不适用 —— 本库以 SPM 源码分发，使用方每次重新编译。</li>
+    <li><strong>下游</strong>：XCOrganizer 只依赖 <code>XcodeBuild</code> product，不受影响；读 JSON 的 agent 多一个可为 <code>null</code> 的字段。</li>
+    <li><strong>文档</strong>：使用指南、实现说明、术语表「关键路径」、README。</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2>落地步骤</h2>
+  <ol>
+    <li><strong>读依赖图</strong>。行为：<code>a recorded target graph lists each target with its dependencies</code>（27.2 与 26.6）、<code>explicit, implicit, and transitive dependency lines all count as dependencies</code>、<code>a target listed twice has its dependencies merged</code>、<code>targets of the same name in different projects stay apart</code>、<code>text that isn't a target graph fails to read</code>、<code>a run's log names its build description directory</code>、<code>a log without one names none</code>、<code>dependents are found through targets in between</code>。</li>
+    <li><strong>算关键路径</strong>。行为：<code>the build log gives each task's project and the build's start</code>、<code>the critical path follows the dependency that finished last, back from the target that finished last</code>、<code>a dependency that did no work is looked through to the targets it depends on</code>、<code>each step's delay is the time from the step before it finished, and the first step's from the first task</code>、<code>only the steps that held the build up longest are listed, in path order, and the rest are counted</code>、<code>a step says how many targets of the build wait on it</code>、<code>targets missing from the graph take no part</code>、<code>without a graph there is no critical path and the rest of the timing stands</code>。</li>
+    <li><strong>接进报告、存档与文档</strong>。行为：<code>--timing reads the target graph the run's log names</code>、<code>a target graph that can't be found leaves the critical path out and says so</code>、<code>the critical path is listed after the timing line</code>、<code>a saved report keeps its critical path</code>、<code>realMacOSBuildReportsCriticalPath</code>；两个 Xcode 下全部测试各跑一遍，在 XCOrganizer 全量构建上对照原型实测一次。</li>
+  </ol>
+  <p>收尾判断：使用指南与实现说明按改动地图更新，不另写新文章；新术语「关键路径」登记进术语表。</p>
+</section>
+
+<section id="log">
+  <h2>决策日志</h2>
+  <details>
+    <summary>4 条，最近一条：Accepted</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="numeric">2026-11-30</td><td>Created as Draft</td><td>核对 XCOrganizer 的构建服务转发程序能否做到 Tuist 文章里的分析时发现：依赖图不在协议里，却每次都写在 DerivedData 的 <code>target-graph.txt</code>，日志里有路径。用户选择给 <code>--timing</code> 加关键路径，不移植转发程序</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>按完成时间往回找，不求图上最长路径</td><td>target 跨度大段重叠，相加得不出构建实际在等谁；依赖它的 target 数直接写在每一步旁边，代替文章的瓶颈分</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>规划时间单独写出</td><td>原型发现大工程的第一个任务要到构建开始后十几秒才开始；算进第一步会把规划误记成某个 target 拖的</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>Accepted</td><td>用户批准，开始实现</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+</main>
+</div>
+</body>
+</html>
